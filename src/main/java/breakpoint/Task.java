@@ -5,24 +5,23 @@ enum Task {
 
     RERUN("Rerun"),
     HOTSWAP("HotSwap"),
-    OVERRIDE("@Override"),
+    ASYNC("@Async"),
     FIREWALL("Firewall"),
     MOVE("Move Refactor"),
     PROFILER("Profiler"),
     BREAKPOINT("Breakpoint");
 
     static final int SLOTS = 2;
-    static final int REPAIR = 35;
+    static final int REPAIR = 40;
     /** 멈춰 두는 시간과, 풀린 뒤 다시 멈추지 않는 시간. */
     static final int SUSPEND_MILLIS = 3_000;
     static final int IMMUNE_MILLIS = 10_000;
     static final int SUSPEND_REACH = 40;
-    /** 이어서 더 내는 횟수와 간격. */
-    static final int REPEATS = 2;
-    static final int REPEAT_MILLIS = 180;
-    static final int LASTS_MILLIS = 15_000;
-    /** 방화벽을 지나 남는 비율. */
-    static final double LEAK = 0.4;
+    static final int LASTS_MILLIS = 10_000;
+    /** 방화벽이 대신 받아 주는 양. */
+    static final int WALL = 60;
+    /** 빨라지는 정도. */
+    static final double HASTE = 1.45;
 
     final String title;
 

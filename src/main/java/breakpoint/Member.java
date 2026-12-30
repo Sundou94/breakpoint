@@ -27,38 +27,47 @@ final class Member {
     boolean resume;
     long restartAt, guardUntil;
 
-    double x, y, fallSpeed;
-    int facing = 1;
-    int angle = 48;
-    int power = 60;
-    int moving;
-    boolean grounded;
+    double x, y;
+    /** 바라보는 방향(도). 오른쪽이 0이고 시계 방향으로 커진다. */
+    double angle;
+    /** 가리키는 곳까지의 거리. */
+    int distance = 60;
+    /** 가려는 방향. 저마다 -1, 0, 1. */
+    int dx, dy;
+    /** 누르고 있는가. 다 쉬기 전에 짧게 누른 것은 잠깐 기억해 둔다. */
+    boolean trigger;
+    long wantedUntil;
     /** 다 못 옮긴 소수점 거리. */
     double stride;
     int hp;
     boolean touched;
 
-    Profile profile = Profile.BEETLE;
+    Profile profile = Profile.READER;
     Profile nextProfile = profile;
     final List<Task> items = new ArrayList<>();
-    List<Task> nextItems = Arrays.asList(Task.RERUN, Task.HOTSWAP);
+    List<Task> nextItems = Arrays.asList(Task.BREAKPOINT, Task.HOTSWAP);
     final Set<Task> spent = EnumSet.noneOf(Task.class);
-    boolean shield;
+    /** 방화벽이 아직 받아 줄 수 있는 양. */
+    int shield;
     /** 다음에 내는 것이 둘레를 멈춰 세운다. */
     boolean armed;
-    /** 다음에 내는 것이 몇 번 더 이어진다. */
-    boolean rerun;
-    int repeats;
-    long repeatAt;
     long suspendedUntil, immuneUntil, hopAt;
     /** 이때까지는 남과 자리가 바뀌지 않는다. */
     long settledUntil;
-    long calmUntil, profilingUntil;
+    long rerunUntil, hasteUntil, profilingUntil;
 
-    Runner runner = Runner.MAIN;
+    Runner runner = Runner.STREAM;
+    /** 무기마다 남은 수. */
+    final int[] rounds = new int[Runner.values().length];
+    long spareAt;
+    /** 라이플을 주웠는가. */
+    boolean owned;
     final long[] readyAt = new long[Runner.values().length];
 
-    int kills, deaths;
+    /** 이번 라운드의 기록과, 지금까지 이긴 라운드. */
+    int kills, deaths, wins;
+    /** 지금 들고 있는 금. 쓰러지면 모두 떨어뜨린다. */
+    int gold;
     Member foe;
     long foeAt;
 
@@ -78,37 +87,34 @@ final class Member {
         items.addAll(nextItems);
         spent.clear();
         hp = profile.hp;
-        shield = armed = rerun = false;
-        repeats = 0;
+        shield = 0;
+        armed = trigger = false;
+        wantedUntil = 0;
         settledUntil = suspendedUntil = immuneUntil = hopAt = 0;
-        calmUntil = profilingUntil = 0;
+        rerunUntil = hasteUntil = profilingUntil = 0;
         Arrays.fill(readyAt, 0);
+        for (Runner each : Runner.values()) rounds[each.ordinal()] = each.start;
+        owned = false;
+        if (runner == Runner.POINTER) runner = Runner.STREAM;
         foe = null;
     }
 
-    /** 몸통 가운데. 닿았는지는 여기서 잰다. */
-    double centerX() { return x; }
-    double centerY() { return y - 3; }
-
-    /** 조준선이 도는 축. */
-    double pivotX() { return x; }
-    double pivotY() { return y - 5; }
-
     /** 자주 보내는 값만 짧은 배열로. */
     List<Object> position() {
-        return Arrays.asList(id, x, y, facing, angle, power);
+        return Arrays.asList(id, x, y, (int) Math.round(angle));
     }
 
     Json describe(long now) {
         return new Json().put("id", id).put("name", name).put("bot", worker != null)
-                .put("x", x).put("y", y).put("facing", facing).put("angle", angle).put("power", power)
+                .put("x", x).put("y", y).put("angle", (int) Math.round(angle))
                 .put("chassis", profile.ordinal()).put("hp", hp).put("maxHp", profile.hp)
                 .put("playing", playing).put("alive", alive).put("away", isAbsent())
                 .put("guard", guardUntil > now).put("back", (int) Math.max(0, restartAt - now))
-                .put("items", ordinals(items)).put("spent", ordinals(spent)).put("shield", shield).put("armed", armed).put("rerun", rerun)
+                .put("items", ordinals(items)).put("spent", ordinals(spent)).put("shield", shield).put("armed", armed)
                 .put("held", (int) Math.max(0, suspendedUntil - now)).put("hop", (int) Math.max(0, hopAt - now))
-                .put("calm", calmUntil > now).put("profiling", profilingUntil > now)
-                .put("weapon", runner.ordinal()).put("wait", rests(now)).put("kills", kills).put("deaths", deaths);
+                .put("rerun", (int) Math.max(0, rerunUntil - now)).put("haste", (int) Math.max(0, hasteUntil - now))
+                .put("profiling", (int) Math.max(0, profilingUntil - now))
+                .put("weapon", runner.ordinal()).put("wait", rests(now)).put("rounds", loads()).put("kills", kills).put("deaths", deaths).put("gold", gold).put("wins", wins);
     }
 
     /** 저마다 다시 낼 때까지 남은 밀리초. */
@@ -116,6 +122,19 @@ final class Member {
         List<Integer> wait = new ArrayList<>();
         for (long at : readyAt) wait.add((int) Math.max(0, at - now));
         return wait;
+    }
+
+    List<Integer> loads() {
+        List<Integer> left = new ArrayList<>();
+        for (int each : rounds) left.add(each);
+        return left;
+    }
+
+    /** 가장 많이 들 수 있는 데까지만 더한다. 이미 가득하면 false. */
+    boolean load(Runner kind, int count) {
+        int at = kind.ordinal(), had = rounds[at];
+        rounds[at] = Math.min(kind.most, had + count);
+        return rounds[at] > had;
     }
 
     private static List<Integer> ordinals(Collection<Task> items) {

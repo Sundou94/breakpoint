@@ -1,8 +1,8 @@
-import { CHASSIS, drawTank } from '../canvas/marks.js';
+import { CHASSIS, drawPerson } from '../canvas/marks.js';
 import { ITEMS } from '../client.js';
 import { C, FONT } from './ui.js';
 
-/** 이름, 탱크, 아이템을 고르는 창(Run/Debug Configurations). 열어 둔 동안은 자리를 비운 것이 된다. */
+/** 이름, 직업, 아이템을 고르는 창(Run/Debug Configurations). 열어 둔 동안은 자리를 비운 것이 된다. */
 
 const SLOTS = 2;
 const number = (text, most) => Math.max(0, Math.min(most, Number(text) || 0));
@@ -70,21 +70,21 @@ export class Dialogs {
       const ry = y + 74 + i * 52, on = this.chassis === i;
       if (on) ui.rect(x + 10, ry, side - 20, 48, C.select, 5);
       else if (ui.over(x + 10, ry, side - 20, 48)) ui.rect(x + 10, ry, side - 20, 48, '#323438', 5);
-      drawTank(ui.ctx, x + 34, ry + 30, { chassis: i, facing: 1, angle: 42, walk: 0, moving: false, color: on ? '#e3e5ea' : C.soft });
+      drawPerson(ui.ctx, x + 32, ry + 24, { chassis: i, weapon: 0, angle: 330, walk: 0, moving: false, color: on ? '#e3e5ea' : C.soft });
       ui.text(c.name, x + 58, ry + 24, C.text, on ? FONT.bold : FONT.ui);
       ui.hit(x + 10, ry, side - 20, 48, { cursor: 'pointer', onClick: () => { this.chassis = i; } });
     });
     ui.rect(x + side, y + 40, 1, dh - 40, C.line);
 
-    const left = x + side + 24, right = x + dw - 24, tank = CHASSIS[this.chassis], form = left;
+    const left = x + side + 24, right = x + dw - 24, role = CHASSIS[this.chassis], form = left;
     ui.text('Name:', form, y + 69, C.soft);
     ui.rect(form + 72, y + 54, 260, 30, C.editor, 4);
     ui.frame(form + 72, y + 54, 260, 30, C.accent, 4, 2);
     if (input.is('name')) input.draw(ui, form + 82, y + 69, 240, FONT.ui, now);
     ui.hit(form + 72, y + 54, 260, 30, { cursor: 'text', onClick: () => input.element.focus() });
-    ui.text(tank.name, form, y + 108, C.text, FONT.title);
-    ui.text(tank.note, form + 72, y + 108, C.soft, FONT.small);
-    [['체력', tank.hp, 130], ['속도', tank.speed, 175], ['점프', tank.lift, 140], ['화력', tank.force, 120], ['바람 영향', tank.drift, 100]].forEach(([name, value, max], i) => {
+    ui.text(role.name, form, y + 108, C.text, FONT.title);
+    ui.text(role.note, form + 72, y + 108, C.soft, FONT.small);
+    [['체력', role.hp, 130], ['속도', role.speed, 100], ['공격력', role.force, 120], ['던지기', role.reach, 140]].forEach(([name, value, max], i) => {
       const ry = y + 134 + i * 20, bar = Math.min(260, right - form - 130);
       ui.text(name, form, ry, C.soft);
       ui.rect(form + 72, ry - 3, bar, 6, C.editor, 3);

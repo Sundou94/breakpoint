@@ -1,50 +1,37 @@
 /** 서버에서 온 소식을 모아 두는 곳. 날아가는 것은 서버와 같은 식으로 여기서도 계산해 그린다. */
 
-const GRAVITY = 0.0488;
+import { CELL_H } from './canvas/document.js';
 
+/** 순서와 수치는 서버의 Runner와 같다. */
 export const WEAPONS = [
-  { name: 'Main', icon: 'terminal', note: '한 발', rest: 300 },
-  { name: 'ForkJoin', icon: 'thread', note: '꼭대기에서 세 갈래', rest: 600 },
-  { name: 'GarbageCollector', icon: 'rerun', note: '땅을 뚫고 들어가 터짐', rest: 600 },
-  { name: 'Rebase', icon: 'branch', note: '떨어진 자리로 내가 이동, 맞히면 자리 바꿈', rest: 1500 },
+  { name: 'Stream', icon: 'thread', note: '소총. 누르고 있으면 연사', rest: 100, reach: 300 },
+  { name: 'Pointer', icon: 'target', note: '라이플. 길에서 주워야 씀. 세고 곧은 한 발', rest: 700, reach: 720 },
+  { name: 'GarbageCollector', icon: 'rerun', note: '수류탄. 벽을 넘어가 코드를 지움', rest: 900, reach: 130 },
+  { name: 'Rebase', icon: 'branch', note: '자리 이동 탄. 닿은 곳으로 내가 이동', rest: 1500, reach: 500 },
 ];
 
 /** 순서와 이름은 서버의 Task와 같다. */
 export const ITEMS = [
-  { name: 'Rerun', icon: 'rerun', note: '다음 한 발이 연달아 세 번 나감' },
-  { name: 'HotSwap', icon: 'wrench', note: '체력 35 회복' },
-  { name: '@Override', icon: 'wind', note: '15초 동안 바람과 태풍 무시' },
-  { name: 'Firewall', icon: 'shield', note: '다음에 맞는 피해 60% 막기' },
-  { name: 'Move Refactor', icon: 'move', note: '다른 자리로 순간 이동' },
-  { name: 'Profiler', icon: 'chart', note: '15초 동안 떨어질 곳까지 보기' },
-  { name: 'Breakpoint', icon: 'pause', note: '다음 한 발이 터진 둘레를 3초 정지' },
+  { name: 'Rerun', icon: 'rerun', note: '10초 동안 두 배로 빨리 쏨' },
+  { name: 'HotSwap', icon: 'wrench', note: '체력 40 회복' },
+  { name: '@Async', icon: 'move', note: '10초 동안 빨리 걸음' },
+  { name: 'Firewall', icon: 'shield', note: '피해 60까지 대신 막기' },
+  { name: 'Move Refactor', icon: 'branch', note: '다른 자리로 순간 이동' },
+  { name: 'Profiler', icon: 'eye', note: '10초 동안 벽 뒤의 상대 보기' },
+  { name: 'Breakpoint', icon: 'pause', note: '다음 한 발이 닿은 둘레를 3초 정지' },
 ];
+
+/** 길에 놓이는 것. 서버의 Coin.Kind와 같은 순서다. */
+export const LOOT = ['황금똥 +1', '총알 +40', '라이플 +8', '수류탄 +2'];
 
 export const WEATHER = {
   CLEAR: ['clear', '맑음', '바람만 살피면 됨'],
-  GALE: ['gale', '강풍', '바람이 6 이상으로 붊'],
-  RAIN: ['rain', '비', '젖은 땅이 조금 더 크게 파임'],
-  SNOW: ['snow', '눈', '쌓인 눈이 폭발을 조금 줄임'],
-  FOG: ['fog', '안개', '조준 점선이 짧아짐'],
-  TYPHOON: ['typhoon', '태풍', '소용돌이가 포탄을 끌어당김'],
+  GALE: ['gale', '강풍', '수류탄이 바람에 크게 밀림'],
+  RAIN: ['rain', '비', '수류탄이 조금 더 크게 지움'],
+  SNOW: ['snow', '눈', '수류탄이 조금 작게 지움'],
+  FOG: ['fog', '안개', '멀리 있는 상대가 안 보임'],
+  TYPHOON: ['typhoon', '태풍', '소용돌이가 수류탄을 끌어당김'],
 };
-
-/** 한 틱 날아간다. 서버의 PathResolver.fly, Environment.push와 같은 식이다. */
-export function fly(shell) {
-  shell.age++;
-  shell.vy += GRAVITY;
-  shell.vx += shell.wind * 0.0012 * shell.drift;
-  if (shell.weather === 'TYPHOON' && shell.age <= 420) {
-    const dx = shell.eyeX - shell.x, dy = shell.eyeY - shell.y, d = Math.hypot(dx, dy);
-    if (d <= 80 && d >= 1) {
-      const pull = (0.046 * (1 - d / 80) * shell.drift) / d;
-      shell.vx += (dx * 0.55 - dy) * pull;
-      shell.vy += (dy * 0.55 + dx) * pull;
-    }
-  }
-  shell.x += shell.vx;
-  shell.y += shell.vy;
-}
 
 export class Game {
   constructor() {
@@ -55,6 +42,10 @@ export class Game {
     this.eye = { x: 260, y: 30 };
     this.world = null;
     this.shells = new Map();
+    this.coins = new Map();
+    this.round = { round: 1, goal: 20, start: 0, nextAt: 0 };
+    /** 방금 끝난 라운드의 결과. */
+    this.result = null;
     this.logs = [];
     this.chats = [];
     this.online = false;
@@ -82,9 +73,10 @@ export class Game {
     return this.alive && this.mine.heldUntil <= performance.now();
   }
 
-  /** 킬이 많은 순서. 같으면 덜 쓰러진 쪽이, 그것도 같으면 먼저 들어온 쪽이 위다. */
+  /** 이기는 데 가까운 순서. 금이든 킬이든 많은 쪽을 본다. */
   get ranking() {
-    return [...this.players].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || a.id - b.id);
+    const near = (p) => Math.max(p.kills, p.gold);
+    return [...this.players].sort((a, b) => near(b) - near(a) || b.kills + b.gold - a.kills - a.gold || a.deaths - b.deaths || a.id - b.id);
   }
 
   find(id) {
@@ -159,26 +151,53 @@ export class Game {
         this.sync(message.members, now);
         break;
       case 'rest':
-        if (this.mine) this.mine.readyAt = message.wait.map((ms) => now + ms);
+        if (this.mine) Object.assign(this.mine, { readyAt: message.wait.map((ms) => now + ms), rounds: message.rounds });
         break;
       case 'tick':
-        for (const [id, x, y, facing, angle, power] of message.moved) this.move(id, { x, y, facing, angle, power }, now);
+        for (const [id, x, y, angle] of message.moved) this.move(id, { x, y, angle });
         for (const [row, col, ch] of message.typed) this.world.type(row, col, ch);
         break;
-      case 'shell':
-        this.shells.set(message.id, { ...message, vx: message.vx / 10000, vy: message.vy / 10000, born: message.age, start: now, stuck: 0 });
+      case 'shot': {
+        const by = this.find(message.by);
+        if (by) by.weapon = message.kind;
+        this.shells.set(message.id, { ...message, vx: message.vx / 10000, vy: message.vy / 10000, age: 0, start: now, stuck: 0 });
         this.emit('fire', message);
         break;
-      case 'bore': {
-        const shell = this.shells.get(message.id);
-        if (shell) Object.assign(shell, { x: message.x, y: message.y, stuck: now });
-        this.emit('bore', message);
-        break;
       }
+      case 'toss':
+        this.shells.set(message.id, { ...message, start: now });
+        this.emit('fire', message);
+        break;
+      case 'end':
       case 'boom':
+        this.emit(message.t, { ...message, shell: this.shells.get(message.id) });
         this.shells.delete(message.id);
         this.strike(message);
-        this.emit('boom', message);
+        break;
+      case 'coins':
+        this.coins = new Map(message.coins.map((c) => [c.id, c]));
+        break;
+      case 'coin':
+        for (const c of message.coins) this.coins.set(c.id, { ...c, at: now, from: message.from });
+        break;
+      case 'take': {
+        const p = this.find(message.id);
+        if (p) p.gold = message.gold;
+        for (const id of message.coins) this.coins.delete(id);
+        this.emit('take', message);
+        break;
+      }
+      case 'round':
+        this.round = { round: message.round, goal: message.goal, start: now - message.age, nextAt: message.next ? now + message.next : 0 };
+        this.shells.clear();
+        if (!message.next) this.result = null;
+        this.log('info', `build #${message.round} started`);
+        break;
+      case 'finish':
+        this.result = message;
+        this.round.nextAt = now + message.next;
+        this.log('info', `build #${message.round} finished: ${message.name}, gold=${message.gold}, kills=${message.kills}`);
+        this.emit('finish', message);
         break;
       case 'kill':
         this.log(message.id === this.me ? 'warn' : 'info', `${message.name} terminated${message.by ? ` by ${message.who}` : ''}`);
@@ -203,18 +222,15 @@ export class Game {
     this.players = fresh.map((next) => {
       const p = known.get(next.id) || {};
       // 조준은 이미 내 화면에서 먼저 움직였다.
-      if (next.id === this.me && p.id) next = { ...next, angle: p.angle, power: p.power };
-      return Object.assign(p, next, { readyAt: next.wait.map((ms) => now + ms), backAt: now + next.back, heldUntil: now + next.held, hopUntil: now + next.hop });
+      if (next.id === this.me && p.id) next = { ...next, angle: p.angle };
+      return Object.assign(p, next, { readyAt: next.wait.map((ms) => now + ms), backAt: now + next.back, heldUntil: now + next.held, hopUntil: now + next.hop, rerunUntil: now + next.rerun, hasteUntil: now + next.haste, profilingUntil: now + next.profiling });
     });
   }
 
-  move(id, next, now) {
+  move(id, next) {
     const p = this.find(id);
     if (!p) return;
-    if (id === this.me) {
-      delete next.angle;
-      delete next.power;
-    } else if (p.power !== next.power) p.chargedAt = now;
+    if (id === this.me) delete next.angle;
     Object.assign(p, next);
   }
 
@@ -229,22 +245,38 @@ export class Game {
       const p = this.find(hit.id);
       if (!p) continue;
       p.hp = hit.hp;
-      p.shield = false;
-      if (hit.id === this.me || event.by === this.me) this.log('info', `${p.name} -${hit.damage}, hp=${hit.hp}${hit.blocked ? ' (Firewall)' : ''}`);
+      p.shield = hit.shield;
+      if (hit.damage >= 20 && (hit.id === this.me || event.by === this.me)) this.log('info', `${p.name} -${hit.damage}, hp=${hit.hp}${hit.blocked ? ` (Firewall ${hit.blocked})` : ''}`);
     }
   }
 
   // ---------------------------------------------------------------- 날아가는 것
 
-  /** 땅에 닿으면 서버가 터뜨릴 때까지 그 자리에서 기다린다. */
+  /** 총알은 벽에 닿으면 서버가 끝났다고 할 때까지 그 자리에서 기다린다. */
   update(now) {
     for (const shell of this.shells.values()) {
-      const wanted = shell.born + ((now - shell.start) * 60) / 1000;
-      while (!shell.stuck && shell.age < wanted) {
-        fly(shell);
-        if (this.world?.isSolid(shell.x, shell.y)) shell.stuck = now;
+      if (shell.t === 'toss') {
+        if (now - shell.start > shell.fly + shell.fuse + 1500) this.shells.delete(shell.id);
+        continue;
       }
-      if ((shell.stuck && now - shell.stuck > 1200) || shell.age > 900) this.shells.delete(shell.id);
+      const wanted = ((now - shell.start) * 60) / 1000;
+      while (!shell.stuck && shell.age < wanted) {
+        shell.age++;
+        for (let i = 0; i < 4 && !shell.stuck; i++) {
+          if (this.world?.isSolid(shell.x + shell.vx / 4, shell.y + shell.vy / 4)) shell.stuck = now;
+          else {
+            shell.x += shell.vx / 4;
+            shell.y += shell.vy / 4;
+          }
+        }
+      }
+      if ((shell.stuck && now - shell.stuck > 500) || shell.age > 120) this.shells.delete(shell.id);
     }
+  }
+
+  /** 내가 선 줄 번호와 칸. */
+  get caret() {
+    const p = this.mine;
+    return p && this.world ? [this.world.firstLine + Math.floor(p.y / CELL_H), Math.round(p.x / 4) + 1] : [1, 1];
   }
 }

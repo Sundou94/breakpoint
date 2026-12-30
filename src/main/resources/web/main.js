@@ -6,8 +6,6 @@ import { TextField, UI } from './ide/ui.js';
 
 /** 화면, 키보드, 마우스를 잇는다. */
 
-const CHARGE_MILLIS = 1500;
-
 const canvas = document.getElementById('ide');
 const ctx = canvas.getContext('2d');
 const ui = new UI(ctx);
@@ -16,40 +14,30 @@ const source = new SourceTree();
 const field = new Field(game);
 const input = new TextField(document.getElementById('line'));
 const held = new Set();
-let chargeStart = 0, waiting = 0, moving = 0, angleAt = 0, sentAim = '', sentAt = 0, down = null, away = false;
+let pressed = false, sentMove = '0 0', sentAim = '', sentAt = 0, down = null, away = false;
 
-const shell = new Shell(ui, game, field, source, input, { charge, release });
+const shell = new Shell(ui, game, field, source, input, { press, release });
 
-/** 누르고 있던 것을 모두 놓는다. 모으던 힘은 쓰지 않고 버린다. */
+/** 누르고 있던 것을 모두 놓는다. */
 function release() {
   held.clear();
   down = null;
-  waiting = 0;
-  if (!chargeStart) return;
-  chargeStart = 0;
-  field.charging = false;
-  if (game.mine) game.mine.power = field.lastPower;
+  press(false);
 }
 
-/** 재장전이 덜 끝났을 때 놓으면 끝나는 순간 나간다. */
-function charge(on) {
-  if (on && game.free && !chargeStart) {
-    chargeStart = performance.now();
-    waiting = 0;
-    field.charging = true;
-  } else if (!on && chargeStart) {
-    chargeStart = 0;
-    field.charging = false;
-    if (game.free && game.mine.power >= 3) waiting = game.mine.power;
-  }
+/** 누르고 있는 동안 서버가 알아서 이어 쏜다. */
+function press(on) {
+  if (on === pressed || (on && !steering())) return;
+  pressed = on;
+  if (on) aim(true);
+  game.send(`fire ${Number(on)}`);
 }
 
-function fire() {
-  const me = game.mine;
-  if (!waiting || game.reload > 0) return;
-  game.send(`fire ${me.angle} ${waiting}`);
-  field.lastPower = waiting;
-  waiting = 0;
+/** 고른 무기를 바꾸지 않고 수류탄만 던진다. */
+function toss() {
+  if (!steering()) return;
+  aim(true);
+  game.send('toss');
 }
 
 // ---------------------------------------------------------------- 조종
@@ -62,34 +50,35 @@ function report() {
   game.send(`away ${Number(away)}`);
 }
 
-function control(now) {
-  const me = game.mine, ok = game.free && input.owner === null && shell.inArena && !shell.dialogs.open;
-  const want = ok ? Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft')) : 0;
-  if (want !== moving) {
-    moving = want;
+/** 살아 있고, 글을 쓰거나 창을 열어 둔 것이 아닌가. */
+function steering() {
+  return game.free && input.owner === null && shell.inArena && !shell.dialogs.open;
+}
+
+/** 마우스가 있는 쪽을 본다. 화면이 넘어가도 맞도록 매번 다시 잰다. */
+function aim(force) {
+  const me = game.mine, to = field.aimAt(ui.mouse.x, ui.mouse.y), now = performance.now();
+  if (!to) return;
+  me.angle = to.angle;
+  me.aimed = to.distance;
+  const text = `aim ${to.angle} ${to.distance}`;
+  if (text === sentAim || (!force && now - sentAt < 33)) return;
+  sentAim = text;
+  sentAt = now;
+  game.send(text);
+}
+
+const holds = (...codes) => Number(codes.some((code) => held.has(code)));
+
+function control() {
+  const ok = steering();
+  const want = ok ? `${holds('ArrowRight', 'KeyD') - holds('ArrowLeft', 'KeyA')} ${holds('ArrowDown', 'KeyS') - holds('ArrowUp', 'KeyW')}` : '0 0';
+  if (want !== sentMove) {
+    sentMove = want;
     game.send(`move ${want}`);
   }
-  if (!ok) {
-    if (chargeStart || waiting) release();
-    return;
-  }
-  const lift = Number(held.has('ArrowUp')) - Number(held.has('ArrowDown'));
-  if (!lift) angleAt = 0;
-  else if (now >= angleAt) {
-    me.angle = Math.max(5, Math.min(89, me.angle + lift));
-    angleAt = now + (angleAt ? 26 : 190);
-  }
-  if (chargeStart) {
-    me.power = Math.min(100, Math.round(((now - chargeStart) / CHARGE_MILLIS) * 100));
-    if (me.power >= 100) charge(false);
-  }
-  fire();
-  const aim = `aim ${me.angle} ${me.power}`;
-  if (aim !== sentAim && now - sentAt > 45) {
-    sentAim = aim;
-    sentAt = now;
-    game.send(aim);
-  }
+  if (ok) aim(false);
+  else if (pressed) press(false);
 }
 
 addEventListener('keydown', (e) => {
@@ -113,12 +102,14 @@ addEventListener('keydown', (e) => {
     shell.openTerminal();
   } else if (e.code === 'Space') {
     e.preventDefault();
-    if (!e.repeat && shell.inArena) charge(true);
-  } else if (e.code === 'KeyW') game.send('jump');
+    if (!e.repeat) press(true);
+  } else if (e.code === 'KeyG') {
+    if (!e.repeat) toss();
+  }
   else if (e.code === 'KeyQ' || e.code === 'KeyE') game.send(`hop ${e.code === 'KeyQ' ? -1 : 1}`);
   else if (/^Digit[1-4]$/.test(e.code)) game.send(`weapon ${Number(e.code[5]) - 1}`);
   else if (/^Digit[56]$/.test(e.code)) game.send(`item ${Number(e.code[5]) - 5}`);
-  else if (e.code.startsWith('Arrow')) {
+  else if (/^(Arrow|Key[WASD]$)/.test(e.code)) {
     e.preventDefault();
     held.add(e.code);
   }
@@ -126,7 +117,7 @@ addEventListener('keydown', (e) => {
 
 addEventListener('keyup', (e) => {
   held.delete(e.code);
-  if (e.code === 'Space') charge(false);
+  if (e.code === 'Space') press(false);
 });
 
 addEventListener('blur', () => release());
@@ -140,15 +131,14 @@ function track(e) {
 }
 
 addEventListener('mousemove', (e) => {
-  const dx = e.clientX - ui.mouse.x, dy = e.clientY - ui.mouse.y;
   track(e);
-  if (down?.onDrag) down.onDrag(dx, dy);
   const hit = ui.at(e.clientX, e.clientY);
   canvas.style.cursor = hit?.cursor || 'default';
 });
 
 addEventListener('mousedown', (e) => {
   track(e);
+  if (e.button === 2 && ui.at(e.clientX, e.clientY)?.arena) toss();
   if (e.button !== 0) return;
   down = ui.at(e.clientX, e.clientY);
   if (down?.onDown) down.onDown();
@@ -159,10 +149,14 @@ addEventListener('mousedown', (e) => {
 addEventListener('mouseup', (e) => {
   track(e);
   const up = ui.at(e.clientX, e.clientY);
-  charge(false);
+  if (e.button !== 0) return;
+  press(false);
   if (down && up && down.x === up.x && down.y === up.y && up.onClick) up.onClick();
   down = null;
 });
+
+// 전장 위 오른쪽 클릭은 수류탄이다. 브라우저 메뉴가 뜨지 않게 한다.
+addEventListener('contextmenu', (e) => e.preventDefault());
 
 addEventListener('wheel', (e) => {
   for (let i = ui.hits.length - 1; i >= 0; i--) {
@@ -187,7 +181,7 @@ function frame() {
   }
   report();
   game.update(now);
-  control(now);
+  control();
   field.update(now);
   ui.mouse.still = (ui.mouse.still || 0) + 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -198,7 +192,9 @@ function frame() {
 // 다른 탭을 보면 그리기가 멈추므로 자리를 비운 것도 여기서 알린다.
 setInterval(() => { if (document.hidden) { release(); report(); } }, 400);
 // 끊겼다 돌아오면 서버는 자리에 있는 것으로 여긴다.
-game.on('welcome', () => { away = false; sentAim = ''; moving = 0; });
+game.on('welcome', () => { away = false; sentAim = ''; sentMove = '0 0'; pressed = false; });
+// 새로 서면 누르고 있던 것을 다시 알린다.
+game.on('place', (e) => { if (e.id === game.me) { sentAim = ''; sentMove = ''; } });
 
 source.load(() => {});
 game.join(localStorage.getItem('breakpoint.name') || '', shell.dialogs.setup);

@@ -9,7 +9,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 하나뿐인 세션. 들어온 사람은 바로 참여하고, 상태는 여기서만 바뀐다.
+ * 하나뿐인 세션. 라운드가 이어지고, 들어온 사람은 언제든 바로 참여한다. 상태는 여기서만 바뀐다.
  * 모든 일은 스레드 하나에서 차례로 처리하므로 잠금이 필요 없다.
  */
 final class SessionService {
@@ -23,23 +23,38 @@ final class SessionService {
     static final int SHIFT_MILLIS = 14_000;
     static final int CREDIT_MILLIS = 8_000;
     static final int HOP_MILLIS = 3_000;
+    /** 금을 이만큼 들거나 이만큼 쓰러뜨리면 라운드가 끝난다. */
+    static final int GOAL = Integer.getInteger("goal", 20);
+    static final int REST_MILLIS = 8_000;
+    static final int LINGER_MILLIS = 20_000;
+    static final int COIN_MILLIS = 2_200;
     /** 워커 수. 처음에는 없고, 부를 때마다 다음 값으로 넘어간다. */
     static final int[] POOL = {0, 1, 3};
 
     private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor();
     private final Random random = new Random();
     private final List<Member> members = new ArrayList<>();
-    private final Document document = new Document(random.nextInt(Document.BRANCHES.length), random.nextInt(1 << 20));
-    private final PathResolver resolver = new PathResolver(document, members);
+    private final List<Coin> coins = new ArrayList<>();
+    private Document document = draw();
+    private PathResolver resolver = new PathResolver(document, members);
     private final Environment environment = new Environment(random, System.getProperty("weather", ""));
 
     private int pool;
     private int nextId = 1;
-    private long shiftAt;
+    private int nextCoin = 1;
+    private int supply;
+    private int round = 1;
+    private long shiftAt, coinAt, startedAt, emptyAt;
+    /** 라운드가 끝나 쉬는 동안이면 다음 라운드를 여는 때. 아니면 0. */
+    private long nextRoundAt;
     private boolean dirty;
 
     void start() {
         loop.scheduleAtFixedRate(guard(() -> tick(System.currentTimeMillis())), TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    private Document draw() {
+        return new Document(random.nextInt(Document.BRANCHES.length), random.nextInt(1 << 20));
     }
 
     void submit(Runnable work) {
@@ -76,7 +91,8 @@ final class SessionService {
         connection.send(Json.of("welcome").put("id", member.id));
         connection.send(document.describe());
         connection.send(environment.air.describe());
-        for (PathResolver.Trace trace : resolver.traces) connection.send(trace.describe());
+        connection.send(coinList());
+        connection.send(roundNews(now));
         log("info", member.name + " connected");
         if (!member.playing && now >= member.restartAt) attach(member, now);
         dirty = true;
@@ -86,7 +102,7 @@ final class SessionService {
         Member member = connection.member;
         if (member == null || member.connection != connection) return;
         member.connection = null;
-        member.moving = 0;
+        idle(member);
         member.absentAt = System.currentTimeMillis();
         log("info", member.name + " disconnected");
         dirty = true;
@@ -97,12 +113,12 @@ final class SessionService {
     void command(Member member, String verb, String rest) {
         long now = System.currentTimeMillis();
         switch (verb) {
-            case "jump":   jump(member, now); break;
             case "hop":    hop(member, Integer.signum(number(rest, 0)), now); break;
-            case "move":   member.moving = Integer.signum(number(rest, 0)); break;
+            case "move":   steer(member, rest); break;
             case "aim":    aim(member, rest); break;
-            case "weapon": member.runner = Runner.values()[clamp(number(rest, 0), 0, Runner.values().length - 1)]; dirty = true; break;
-            case "fire":   aim(member, rest); launch(member, now); break;
+            case "weapon": choose(member, number(rest, 0)); break;
+            case "fire":   press(member, number(rest, 0) == 1, now); break;
+            case "toss":   launch(member, Runner.COLLECTOR, now); break;
             case "item":   useItem(member, number(rest, -1), now); break;
             case "setup":  configure(member, rest, now); break;
             case "away":   leaveDesk(member, number(rest, 0) == 1, now); break;
@@ -113,28 +129,60 @@ final class SessionService {
     }
 
     private void aim(Member member, String rest) {
-        if (!member.alive) return;
+        if (!member.alive || now() < member.suspendedUntil) return;
         String[] part = rest.split(" ");
-        member.angle = clamp(number(part[0], member.angle), 5, 89);
-        member.power = clamp(number(part[part.length - 1], member.power), 0, 100);
+        member.angle = Math.floorMod(number(part[0], (int) member.angle), 360);
+        member.distance = clamp(number(part[part.length - 1], member.distance), 0, 400);
         member.touched = true;
     }
 
-    private void launch(Member member, long now) {
-        int kind = member.runner.ordinal();
-        if (!member.alive || now < member.suspendedUntil || member.power < 3 || now < member.readyAt[kind]) return;
-        for (int i = 0; i < member.readyAt.length; i++) member.readyAt[i] = Math.max(member.readyAt[i], now + Runner.GAP);
-        member.readyAt[kind] = now + member.runner.rest;
-        dirty |= member.guardUntil > now || member.armed || member.rerun;
+    private static long now() {
+        return System.currentTimeMillis();
+    }
+
+    private void steer(Member member, String rest) {
+        String[] part = rest.split(" ");
+        member.dx = Integer.signum(number(part[0], 0));
+        member.dy = part.length > 1 ? Integer.signum(number(part[1], 0)) : 0;
+    }
+
+    private void choose(Member member, int kind) {
+        member.runner = Runner.values()[clamp(kind, 0, Runner.values().length - 1)];
+        member.wantedUntil = 0;
+        dirty = true;
+    }
+
+    /** 덜 쉰 채로 짧게 눌러도 0.25초 안에 쉬는 것이 끝나면 나간다. */
+    private void press(Member member, boolean on, long now) {
+        member.trigger = on;
+        if (!on) return;
+        member.wantedUntil = now + 250;
+        launch(member, member.runner, now);
+    }
+
+    private static void idle(Member member) {
+        member.dx = member.dy = 0;
+        member.trigger = false;
+        member.wantedUntil = 0;
+    }
+
+    private void launch(Member member, Runner runner, long now) {
+        int kind = runner.ordinal();
+        if (!member.alive || nextRoundAt != 0 || now < member.suspendedUntil || now < member.readyAt[kind] || member.rounds[kind] <= 0) return;
+        if (!resolver.launch(member, runner, environment.air, now)) return;
+        for (int i = 0; i < member.readyAt.length; i++) member.readyAt[i] = Math.max(member.readyAt[i], now + Math.min(Runner.GAP, runner.rest));
+        // 틱 사이에 낀 시간만큼 늦어지지 않게 반 틱은 봐준다.
+        member.readyAt[kind] = now + (member.rerunUntil > now ? runner.rest / 2 : runner.rest) - TICK_MILLIS / 2;
+        member.wantedUntil = 0;
+        if (runner != Runner.REBASE) member.rounds[kind]--;
+        dirty |= member.guardUntil > now;
         member.guardUntil = 0;
-        if (member.rerun && member.runner != Runner.REBASE) {
-            member.rerun = false;
-            member.repeats = Task.REPEATS;
-            member.repeatAt = now + Task.REPEAT_MILLIS;
-        }
-        resolver.launch(member, environment.air);
         // 자주 있는 일이라 명단 전체 대신 낸 사람에게만 알린다.
-        if (member.connection != null) member.connection.send(Json.of("rest").put("wait", member.rests(now)));
+        tell(member, now);
+    }
+
+    private static void tell(Member member, long now) {
+        if (member.connection != null) member.connection.send(Json.of("rest").put("wait", member.rests(now)).put("rounds", member.loads()));
     }
 
     private void useItem(Member member, int slot, long now) {
@@ -143,10 +191,10 @@ final class SessionService {
         if (member.spent.contains(item) || item == Task.HOTSWAP && member.hp >= member.profile.hp) return;
         member.spent.add(item);
         switch (item) {
-            case RERUN:    member.rerun = true; break;
+            case RERUN:    member.rerunUntil = now + Task.LASTS_MILLIS; break;
             case HOTSWAP:  member.hp = Math.min(member.profile.hp, member.hp + Task.REPAIR); break;
-            case OVERRIDE: member.calmUntil = now + Task.LASTS_MILLIS; break;
-            case FIREWALL: member.shield = true; break;
+            case ASYNC:    member.hasteUntil = now + Task.LASTS_MILLIS; break;
+            case FIREWALL: member.shield = Task.WALL; break;
             case PROFILER: member.profilingUntil = now + Task.LASTS_MILLIS; break;
             case MOVE:     stand(member, opening(member)); break;
             case BREAKPOINT: member.armed = true; break;
@@ -181,7 +229,7 @@ final class SessionService {
     private void leaveDesk(Member member, boolean away, long now) {
         if (away == member.away) return;
         member.away = away;
-        member.moving = 0;
+        idle(member);
         member.absentAt = now;
         dirty = true;
     }
@@ -203,18 +251,23 @@ final class SessionService {
     private void tick(long now) {
         members.removeIf(p -> p.worker == null && p.connection == null && !p.playing && now - p.absentAt > KEEP_MILLIS);
         if (members.stream().noneMatch(p -> p.connection != null)) {
-            rest();
+            rest(now);
             return;
         }
+        emptyAt = 0;
+        if (startedAt == 0) open(now);
         fillPool();
+        if (nextRoundAt != 0 && now >= nextRoundAt) begin(now);
+        if (nextRoundAt == 0) sprinkle(now);
         for (Member p : new ArrayList<>(members)) {
             if (p.alive) act(p, now);
             else if (now >= p.restartAt) restart(p, now);
         }
-        for (int i = 0; i < 2; i++) resolver.step(now);
+        for (int i = 0; i < 2; i++) resolver.step(environment.air, now);
         for (Member p : members) {
             if (p.alive && p.hp <= 0) terminate(p, now);
         }
+        judge(now);
         if (now > shiftAt) {
             shiftAt = now + SHIFT_MILLIS;
             environment.shift();
@@ -223,8 +276,145 @@ final class SessionService {
         flush(now);
     }
 
+    // ---------------------------------------------------------------- 라운드와 금
+
+    /** 새 미로에서 기록을 비우고 모두 다시 시작한다. */
+    private void begin(long now) {
+        round++;
+        open(now);
+    }
+
+    private void open(long now) {
+        nextRoundAt = 0;
+        startedAt = now;
+        document = draw();
+        resolver = new PathResolver(document, members);
+        coins.clear();
+        broadcast(document.describe());
+        for (Member p : members) {
+            p.kills = p.deaths = p.gold = 0;
+            p.resume = false;
+            p.alive = p.playing = false;
+            p.restartAt = now;
+        }
+        for (int i = 0; i < 8; i++) drop(Coin.Kind.GOLD, document.opening(), 0);
+        for (int i = 0; i < 9; i++) drop(Coin.Kind.values()[1 + i % 3], document.opening(), 0);
+        broadcast(roundNews(now));
+        broadcast(coinList());
+        dirty = true;
+    }
+
+    private void judge(long now) {
+        if (nextRoundAt != 0) return;
+        Member winner = null;
+        for (Member p : members) {
+            if (p.gold < GOAL && p.kills < GOAL) continue;
+            if (winner == null || p.gold + p.kills > winner.gold + winner.kills) winner = p;
+        }
+        if (winner == null) return;
+        winner.wins++;
+        nextRoundAt = now + REST_MILLIS;
+        for (Member p : members) p.trigger = false;
+        resolver.events.add(Json.of("finish").put("id", winner.id).put("name", winner.name).put("gold", winner.gold).put("kills", winner.kills)
+                .put("round", round).put("seconds", (int) ((now - startedAt) / 1000)).put("next", REST_MILLIS));
+        dirty = true;
+    }
+
+    private Json roundNews(long now) {
+        return Json.of("round").put("round", round).put("goal", GOAL).put("age", (int) (now - startedAt)).put("next", (int) Math.max(0, nextRoundAt - now));
+    }
+
+    /** 사람이 많을수록 더 많이 놓인다. */
+    private int wantedCoins() {
+        return 10 + 2 * (int) members.stream().filter(p -> p.playing).count();
+    }
+
+    private void sprinkle(long now) {
+        if (now < coinAt) return;
+        coinAt = now + COIN_MILLIS;
+        List<Json> fresh = new ArrayList<>();
+        long gold = coins.stream().filter(coin -> coin.kind == Coin.Kind.GOLD).count();
+        if (gold < wantedCoins()) fresh.add(place(Coin.Kind.GOLD, now));
+        // 총알, 총, 수류탄은 금보다 드물게 놓인다.
+        if (++supply % 2 == 0 && coins.size() - gold < wantedCoins() * 3 / 4) fresh.add(place(Coin.Kind.values()[1 + random.nextInt(3)], now));
+        if (!fresh.isEmpty()) resolver.events.add(Json.of("coin").put("coins", fresh));
+    }
+
+    private Json place(Coin.Kind kind, long now) {
+        double[] spot = document.opening();
+        for (int i = 0; i < 6 && crowded(spot); i++) spot = document.opening();
+        return drop(kind, spot, now).describe();
+    }
+
+    private boolean crowded(double[] spot) {
+        return coins.stream().anyMatch(coin -> Math.hypot(coin.x - spot[0], coin.y - spot[1]) < 60);
+    }
+
+    private Coin drop(Coin.Kind kind, double[] spot, long readyAt) {
+        Coin coin = new Coin(nextCoin++, kind, spot[0], spot[1], readyAt);
+        coins.add(coin);
+        return coin;
+    }
+
+    /** 들고 있던 금을 쓰러진 자리 둘레의 길에 모두 떨어뜨린다. */
+    private void spill(Member p, long now) {
+        if (p.gold == 0) return;
+        double[] center = document.fits(p.x, p.y) ? new double[] {p.x, p.y} : document.nearest(p.x, p.y);
+        int[] steps = document.distances(Document.rowOf(center[1]), Document.colOf(center[0]));
+        List<Integer> near = new ArrayList<>();
+        for (int at = 0; at < steps.length; at++) if (steps[at] >= 0 && steps[at] % 2 == 0) near.add(at);
+        near.sort((a, b) -> steps[a] - steps[b]);
+        List<Json> fresh = new ArrayList<>();
+        for (int i = 0; i < p.gold; i++) {
+            int at = near.get(Math.min(i, near.size() - 1));
+            fresh.add(drop(Coin.Kind.GOLD, new double[] {at % Document.COLS * Document.CELL_W, Document.middle(at / Document.COLS)}, now + 500).describe());
+        }
+        p.gold = 0;
+        resolver.events.add(Json.of("coin").put("from", p.id).put("coins", fresh));
+    }
+
+    private void collect(Member p, long now) {
+        if (nextRoundAt != 0) return;
+        List<Integer> taken = new ArrayList<>(), kinds = new ArrayList<>();
+        for (Coin coin : coins) {
+            if (now < coin.readyAt || Math.hypot(coin.x - p.x, coin.y - p.y) >= Coin.REACH || !take(p, coin.kind)) continue;
+            taken.add(coin.id);
+            kinds.add(coin.kind.ordinal());
+        }
+        if (taken.isEmpty()) return;
+        coins.removeIf(coin -> taken.contains(coin.id));
+        resolver.events.add(Json.of("take").put("id", p.id).put("gold", p.gold).put("coins", taken).put("kinds", kinds));
+        dirty = true;
+    }
+
+    /** 더 들 수 없으면 그대로 두고 false. */
+    private static boolean take(Member p, Coin.Kind kind) {
+        switch (kind) {
+            case GOLD:
+                if (p.gold >= GOAL) return false;
+                p.gold++;
+                return true;
+            case ROUNDS:
+                return p.load(Runner.STREAM, 40) | (p.owned && p.load(Runner.POINTER, 4));
+            case POINTER:
+                p.owned = true;
+                return p.load(Runner.POINTER, 8);
+            default:
+                return p.load(Runner.COLLECTOR, 2);
+        }
+    }
+
+    private Json coinList() {
+        List<Json> list = new ArrayList<>();
+        for (Coin coin : coins) list.add(coin.describe());
+        return Json.of("coins").put("coins", list);
+    }
+
     /** 아무도 없으면 멈춰 두고, 불러 둔 워커도 돌려보낸다. */
-    private void rest() {
+    private void rest(long now) {
+        if (emptyAt == 0) emptyAt = now;
+        // 새로 고치는 사이에 기록이 사라지지 않게 조금 기다린다.
+        if (now - emptyAt > LINGER_MILLIS) startedAt = 0;
         pool = 0;
         members.removeIf(p -> p.worker != null);
         for (Member p : members) p.playing = p.alive = false;
@@ -261,19 +451,18 @@ final class SessionService {
             p.suspendedUntil = 0;
             dirty = true;
         }
-        if (p.repeats > 0 && now >= p.repeatAt) {
-            p.repeats--;
-            p.repeatAt = now + Task.REPEAT_MILLIS;
-            resolver.launch(p, environment.air);
-        }
         if (p.worker != null) {
             if (p.hp < p.profile.hp * .45) useItem(p, p.items.indexOf(Task.HOTSWAP), now);
-            int whim = p.worker.whim(now);
-            if (whim == 2) jump(p, now);
-            else if (whim != 0) hop(p, whim, now);
-            if (p.worker.step(p, members, resolver, environment.air, now)) launch(p, now);
+            if (p.worker.step(p, members, coins, document, now)) launch(p, Runner.COLLECTOR, now);
+        }
+        if (p.trigger || now < p.wantedUntil) launch(p, p.runner, now);
+        if (p.rounds[0] < Runner.SPARE && now >= p.spareAt) {
+            p.spareAt = now + Runner.SPARE_MILLIS;
+            p.rounds[0]++;
+            tell(p, now);
         }
         drive(p, now);
+        collect(p, now);
     }
 
     private void restart(Member p, long now) {
@@ -290,12 +479,10 @@ final class SessionService {
         if (!p.resume) p.reset();
         p.resume = false;
         stand(p, opening(p));
-        p.facing = p.x < Document.W / 2.0 ? 1 : -1;
         p.playing = p.alive = true;
-        p.moving = 0;
         p.guardUntil = now + GUARD_MILLIS;
         if (p.worker != null) p.worker.forget();
-        broadcast(Json.of("spawn").put("id", p.id).put("x", p.x).put("y", p.y));
+        broadcast(Json.of("place").put("id", p.id).put("x", p.x).put("y", p.y).put("why", ""));
         dirty = true;
     }
 
@@ -304,87 +491,71 @@ final class SessionService {
         p.hp = 0;
         p.alive = false;
         p.playing = true;
-        p.moving = 0;
-        p.repeats = 0;
+        idle(p);
+        spill(p, now);
         p.deaths++;
         p.foe = null;
         p.restartAt = now + RESTART_MILLIS;
-        if (by != null) by.kills++;
+        if (by != null && nextRoundAt == 0) by.kills++;
         resolver.events.add(Json.of("kill").put("id", p.id).put("name", p.name).put("by", by == null ? 0 : by.id).put("who", by == null ? "" : by.name));
         dirty = true;
     }
 
     // ---------------------------------------------------------------- 이동
 
-    private void jump(Member p, long now) {
-        if (!p.alive || !p.grounded || now < p.suspendedUntil) return;
-        p.fallSpeed = -p.profile.lift;
-        p.grounded = false;
-    }
-
     /** 위나 아래에 있는 북마크 줄로 옮긴다. 그 줄에 설 자리가 없으면 다음 북마크를 본다. */
     private void hop(Member p, int way, long now) {
         if (!p.alive || way == 0 || now < p.hopAt || now < p.suspendedUntil) return;
-        for (int row : document.marksFrom((int) Math.floor(p.y / Document.CELL_H), way)) {
-            int x = document.perch(row, (int) p.x);
+        for (int row : document.marksFrom(Document.rowOf(p.y), way)) {
+            int x = document.perch(row, p.x);
             if (x < 0) continue;
-            stand(p, new int[] {x, row * Document.CELL_H + Document.INSET});
+            stand(p, new double[] {x, Document.middle(row)});
             p.hopAt = now + HOP_MILLIS;
-            broadcast(Json.of("hop").put("id", p.id).put("x", p.x).put("y", p.y));
+            broadcast(Json.of("place").put("id", p.id).put("x", p.x).put("y", p.y).put("why", ""));
             dirty = true;
             return;
         }
     }
 
     private void drive(Member p, long now) {
-        double x = p.x, y = p.y;
-        int facing = p.facing;
-        if (p.moving != 0) {
-            p.facing = p.moving;
-            for (p.stride += p.profile.speed; p.stride >= 1; p.stride--) walk(p, clamp((int) p.x + p.moving, 4, Document.W - 5));
+        if (p.dx == 0 && p.dy == 0) return;
+        double each = p.dx != 0 && p.dy != 0 ? Math.sqrt(.5) : 1;
+        for (p.stride += p.profile.speed * (p.hasteUntil > now ? Task.HASTE : 1); p.stride >= 1; p.stride--) {
+            boolean moved = walk(p, p.dx * each, 0) | walk(p, 0, p.dy * each);
+            if (!moved) slip(p);
         }
-        if (p.fallSpeed < 0) {
-            // 오르는 동안에는 글자를 뚫고 지나간다. 내려올 때 윗면에 선다.
-            p.y += p.fallSpeed;
-            p.fallSpeed += .5;
-        } else {
-            int floor = document.footing((int) p.x, (int) p.y - 2);
-            p.grounded = floor <= p.y + 2;
-            p.fallSpeed = p.grounded ? 0 : Math.min(6, p.fallSpeed + .5);
-            p.y = p.grounded ? floor : Math.min(floor, p.y + p.fallSpeed);
-        }
-        if (x != p.x || y != p.y || facing != p.facing) p.touched = true;
-        if (p.y > Document.H + 40) terminate(p, now);
+        p.touched = true;
     }
 
-    /** 땅에서는 한 줄 높이까지 기어오르고, 공중에서는 글자에 막힌다. */
-    private void walk(Member p, int next) {
-        int y = (int) p.y;
-        boolean inside = document.solid((int) p.x, y - 4), wall = document.solid(next, y - 4);
-        if (!p.grounded) {
-            if (!inside && !wall) p.x = next;
-            return;
-        }
-        int step = wall ? document.footing(next, y - Document.CELL_H - 1) : y;
-        if (wall && step > y - Document.CELL_H + 1) return;
-        p.x = next;
-        p.y = step;
+    private boolean walk(Member p, double dx, double dy) {
+        if (dx == 0 && dy == 0 || !document.fits(p.x + dx, p.y + dy)) return false;
+        p.x += dx;
+        p.y += dy;
+        return true;
     }
 
-    private void stand(Member p, int[] spot) {
+    /** 모퉁이에 살짝 걸리면 트인 쪽으로 비켜 준다. */
+    private void slip(Member p) {
+        for (int off = 1; off <= 7; off++) {
+            for (int side = -1; side <= 1; side += 2) {
+                double x = p.x + (p.dx == 0 ? off * side : p.dx), y = p.y + (p.dy == 0 ? off * side : p.dy);
+                if (document.fits(x, y) && walk(p, p.dx == 0 ? side : 0, p.dy == 0 ? side : 0)) return;
+            }
+        }
+    }
+
+    private void stand(Member p, double[] spot) {
         p.x = spot[0];
         p.y = spot[1];
-        p.fallSpeed = 0;
-        p.grounded = true;
         p.touched = true;
     }
 
     /** 몇 군데 골라 보고 남과 알맞게 떨어진 곳을 쓴다. 너무 멀면 서로 찾아다니기만 하게 된다. */
-    private int[] opening(Member member) {
-        int[] best = document.opening();
+    private double[] opening(Member member) {
+        double[] best = document.opening();
         double bestGap = -Document.W;
         for (int i = 0; i < 12; i++) {
-            int[] spot = document.opening();
+            double[] spot = document.opening();
             double gap = Document.W;
             for (Member p : members) {
                 if (p != member && p.alive) gap = Math.min(gap, Math.hypot(p.x - spot[0], p.y - spot[1]));

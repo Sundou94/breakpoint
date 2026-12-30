@@ -1,6 +1,4 @@
-import { CELL_H, CELL_W, INSET } from './document.js';
-
-/** 날씨. 공백 표시 점보다 조금 옅은 색으로만 그린다. 글자는 절대 움직이지 않는다. */
+/** 위에서 본 날씨. 공백 표시 점보다 조금 옅은 색으로만 그린다. 글자는 절대 움직이지 않는다. */
 
 const FAINT = '#3b3f45', SOFT = '#4b5059';
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -9,14 +7,9 @@ const near = (v, to, by) => (v < to ? Math.min(to, v + by) : Math.max(to, v - by
 export class WeatherFx {
   constructor() {
     this.level = { RAIN: 0, SNOW: 0, FOG: 0, GALE: 0, TYPHOON: 0 };
-    this.drops = Array.from({ length: 120 }, () => ({ x: rand(0, 704), y: rand(-20, 528), z: rand(0.7, 1.2), p: rand(0, 6) }));
-    this.snow = new Map();
-    this.eye = { x: 260, y: 40 };
+    this.drops = Array.from({ length: 150 }, () => ({ x: rand(0, 704), y: rand(0, 528), z: rand(0.7, 1.2), p: rand(0, 6), age: rand(0, 30) }));
+    this.eye = { x: 260, y: 200 };
     this.clock = 0;
-  }
-
-  clear() {
-    this.snow.clear();
   }
 
   step(game, world) {
@@ -26,78 +19,52 @@ export class WeatherFx {
     this.eye.y += (game.eye.y - this.eye.y) * 0.02;
     const { RAIN, SNOW, GALE, TYPHOON } = this.level, wet = Math.max(RAIN, TYPHOON);
     for (const d of this.drops) {
+      d.age++;
       if (wet > 0) {
-        d.x += game.wind * 0.16 * d.z;
-        d.y += 3.4 * d.z;
+        d.x += game.wind * 0.1 * d.z;
+        d.y += 0.9 * d.z;
+        if (d.age > 26) Object.assign(d, { x: rand(0, world.w), y: rand(0, world.h), age: 0 });
       } else if (SNOW > 0) {
         d.x += game.wind * 0.05 * d.z + Math.sin(this.clock * 0.02 + d.p) * 0.12;
-        d.y += 0.34 * d.z;
+        d.y += 0.14 * d.z;
       } else if (GALE > 0) d.x += game.wind * 0.3 * d.z;
-      if (world.isSolid(d.x, d.y) && d.y > world.top(d.x) - 1) {
-        if (SNOW > 0.4) this.settle(d.x, d.y);
-        d.y = -rand(2, 40);
-        d.x = rand(0, world.w);
-      }
       if (d.x < -6) d.x += world.w + 12;
       if (d.x > world.w + 6) d.x -= world.w + 12;
-      if (d.y > world.h) d.y = -rand(2, 30);
+      if (d.y > world.h) d.y = 0;
     }
-    if (SNOW < 0.2 && this.snow.size && this.clock % 9 === 0) this.snow.delete(this.snow.keys().next().value);
-  }
-
-  settle(x, y) {
-    const key = `${Math.floor(y / CELL_H)}:${Math.floor(x / CELL_W)}`;
-    if (this.snow.size < 160) this.snow.set(key, 1);
   }
 
   draw(ctx, game, world, toX, toY) {
-    const { RAIN, SNOW, GALE, TYPHOON, FOG } = this.level, wet = Math.max(RAIN * 0.8, TYPHOON);
+    const { RAIN, SNOW, GALE, TYPHOON } = this.level, wet = Math.max(RAIN * 0.8, TYPHOON);
     if (wet > 0) {
       ctx.strokeStyle = FAINT;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (const d of this.drops.slice(0, 120 * wet)) {
-        ctx.moveTo(toX(d.x), toY(d.y));
-        ctx.lineTo(toX(d.x) - game.wind * 0.45, toY(d.y) - 8);
+      for (const d of this.drops.slice(0, 150 * wet)) {
+        if (world.isSolid(d.x, d.y)) continue;
+        // 떨어지다가 바닥에 닿으면 작은 점으로 튄다.
+        if (d.age < 20) {
+          ctx.moveTo(toX(d.x), toY(d.y));
+          ctx.lineTo(toX(d.x) - game.wind * 0.6, toY(d.y) - 7);
+        } else ctx.rect(Math.round(toX(d.x)) - 1.5, Math.round(toY(d.y)) - 0.5, 3, 1);
       }
       ctx.stroke();
     }
     if (SNOW > 0) {
       ctx.fillStyle = SOFT;
-      for (const d of this.drops.slice(0, 100 * SNOW)) ctx.fillRect(Math.round(toX(d.x)), Math.round(toY(d.y)), 2, 2);
-    }
-    ctx.fillStyle = '#6f737a';
-    for (const key of this.snow.keys()) {
-      const [row, col] = key.split(':').map(Number);
-      if (world.rows[row][col] === ' ') this.snow.delete(key);
-      else ctx.fillRect(toX(col * CELL_W), toY(row * CELL_H + INSET) - 1, CELL_W * 2, 1);
+      for (const d of this.drops.slice(0, 130 * SNOW)) if (!world.isSolid(d.x, d.y)) ctx.fillRect(Math.round(toX(d.x)), Math.round(toY(d.y)), 2, 2);
     }
     if (GALE > 0) {
       ctx.fillStyle = FAINT;
-      for (const d of this.drops.slice(0, 44 * GALE)) if (!world.isSolid(d.x, d.y)) ctx.fillRect(toX(d.x), Math.round(toY(d.y)), 9, 1);
+      for (const d of this.drops.slice(0, 50 * GALE)) if (!world.isSolid(d.x, d.y)) ctx.fillRect(toX(d.x), Math.round(toY(d.y)), 9, 1);
     }
-    if (TYPHOON > 0) {
-      ctx.fillStyle = SOFT;
-      for (let i = 0; i < 26; i++) {
-        const r = 8 + ((i * 37) % 62), a = -this.clock * (0.7 / r + 0.012) + i * 2.4;
-        ctx.globalAlpha = TYPHOON * (1 - r / 86);
-        ctx.fillRect(Math.round(toX(this.eye.x + Math.cos(a) * r)), Math.round(toY(this.eye.y + Math.sin(a) * r * 0.8)), 2, 2);
-      }
-      ctx.globalAlpha = 1;
+    if (TYPHOON <= 0) return;
+    ctx.fillStyle = SOFT;
+    for (let i = 0; i < 26; i++) {
+      const r = 8 + ((i * 37) % 72), a = -this.clock * (0.7 / r + 0.012) + i * 2.4;
+      ctx.globalAlpha = TYPHOON * (1 - r / 96);
+      ctx.fillRect(Math.round(toX(this.eye.x + Math.cos(a) * r)), Math.round(toY(this.eye.y + Math.sin(a) * r)), 2, 2);
     }
-    if (FOG > 0) this.fog(ctx, world, toX, toY, FOG);
-  }
-
-  /** 안개 낀 줄은 쓰지 않는 코드처럼 흐려진다. */
-  fog(ctx, world, toX, toY, level) {
-    for (let i = 0; i < 6; i++) {
-      const mid = ((i * 71 + this.clock * 0.05) % (world.h + 80)) - 40, wide = 26 + (i % 3) * 9, y = toY(mid - wide), h = wide * 4;
-      const band = ctx.createLinearGradient(0, y, 0, y + h);
-      band.addColorStop(0, 'rgba(30,31,34,0)');
-      band.addColorStop(0.5, `rgba(30,31,34,${0.66 * level})`);
-      band.addColorStop(1, 'rgba(30,31,34,0)');
-      ctx.fillStyle = band;
-      ctx.fillRect(toX(0), y, world.w * 2, h);
-    }
+    ctx.globalAlpha = 1;
   }
 }

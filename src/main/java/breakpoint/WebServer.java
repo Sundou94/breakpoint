@@ -38,7 +38,7 @@ final class WebServer {
 
     /** 편집기에서 열어 볼 수 있는 파일. 이 목록에 없는 것은 내보내지 않는다. */
     static final List<String> PROJECT = Arrays.asList(
-            JAVA + "Document.java", JAVA + "Environment.java", JAVA + "Json.java",
+            JAVA + "Coin.java", JAVA + "Document.java", JAVA + "Environment.java", JAVA + "Json.java",
             JAVA + "Main.java", JAVA + "Member.java", JAVA + "PathResolver.java",
             JAVA + "Profile.java", JAVA + "Runner.java", JAVA + "SessionService.java", JAVA + "SourceIndex.java", JAVA + "Task.java",
             JAVA + "WebServer.java", JAVA + "Worker.java",

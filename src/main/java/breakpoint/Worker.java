@@ -1,53 +1,97 @@
 package breakpoint;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/** 불렀을 때만 들어와 대신 움직이는 워커. 일부러 조금 틀리게 고른다. */
+/** 불렀을 때만 들어와 대신 움직이는 워커. 일부러 조금 늦고 조금 틀리게 한다. */
 final class Worker {
 
-    private final Random random = new Random();
-    private int wantedAngle;
-    private int wantedPower;
-    private long walkUntil;
-    private long goAt;
-    private int climb;
+    private static final int SIGHT = 190;
 
-    /** 한 틱만큼 움직인다. 낼 때가 되면 true. */
-    boolean step(Member self, List<Member> members, PathResolver resolver, Environment.Air air, long now) {
-        if (now < walkUntil) return false;
-        self.moving = 0;
-        if (goAt == 0) {
-            if (self.grounded && plan(self, members, resolver, air)) goAt = now + 1700 + random.nextInt(1300);
-            else walk(self, members, now);
-            return false;
-        }
-        int gap = wantedAngle - self.angle;
-        if (gap != 0) self.angle += Math.abs(gap) > 1 ? Integer.signum(gap) * 2 : gap;
-        long left = goAt - now;
-        if (left < 1000) self.power = clamp((int) (wantedPower * (1 - left / 1000.0)), 0, wantedPower);
-        self.touched = true;
-        if (left > 0 || self.angle != wantedAngle) return false;
-        goAt = 0;
-        walk(self, members, now);
-        return true;
-    }
+    private final Random random = new Random();
+    private int[] steps;
+    private long planAt, seenAt, turnAt, throwAt;
+    private double error;
+    private int side = 1;
 
     /** 다시 시작하면 하던 생각을 버린다. */
     void forget() {
-        goAt = 0;
-        walkUntil = 0;
+        steps = null;
+        planAt = seenAt = 0;
+        throwAt = System.currentTimeMillis() + 3_000;
     }
 
-    /** 너무 멀면 다가가고, 아니면 아무 데로나 비켜 선다. */
-    private void walk(Member self, List<Member> members, long now) {
-        Member near = nearest(self, members);
-        climb = 0;
-        if (near != null && Math.abs(near.x - self.x) > 130) self.moving = near.x > self.x ? 1 : -1;
-        else self.moving = self.x < 60 ? 1 : self.x > Document.W - 60 ? -1 : random.nextBoolean() ? 1 : -1;
-        if (near != null && Math.abs(near.y - self.y) > 90) climb = near.y > self.y ? 1 : -1;
-        walkUntil = now + 500 + random.nextInt(1500);
+    /** 한 틱만큼 생각한다. 수류탄을 던질 때면 true. */
+    boolean step(Member self, List<Member> members, List<Coin> coins, Document document, long now) {
+        Member other = nearest(self, members);
+        double gap = other == null ? 0 : Math.hypot(other.x - self.x, other.y - self.y);
+        boolean sees = other != null && gap < SIGHT && document.open(self.x, self.y, other.x, other.y);
+        if (now >= turnAt) {
+            turnAt = now + 500 + random.nextInt(900);
+            side = random.nextInt(3) - 1;
+            error = random.nextGaussian() * 6;
+        }
+        self.trigger = false;
+        if (sees) {
+            if (seenAt == 0) seenAt = now;
+            turn(self, Math.toDegrees(Math.atan2(other.y - self.y, other.x - self.x)) + error, 9);
+            self.runner = gap > 80 && self.rounds[1] > 0 ? Runner.POINTER : Runner.STREAM;
+            self.trigger = now - seenAt > 550 && (now / 700) % 3 != 0;
+            self.dx = side;
+            self.dy = random.nextInt(12) == 0 ? -self.dy : self.dy;
+            return false;
+        }
+        seenAt = 0;
+        follow(self, other, coins, document, now);
+        if (other == null || gap > 100 || now < throwAt || self.rounds[2] == 0) return false;
+        throwAt = now + 5_000 + random.nextInt(5_000);
+        self.angle = Math.toDegrees(Math.atan2(other.y - self.y, other.x - self.x)) + error;
+        self.distance = (int) gap;
+        return true;
+    }
+
+    /** 가까이 놓인 것이나 상대 쪽으로 미로를 따라간다. */
+    private void follow(Member self, Member other, List<Coin> coins, Document document, long now) {
+        int row = Document.rowOf(self.y), col = Document.colOf(self.x);
+        if (steps == null || now >= planAt) {
+            planAt = now + 700;
+            int[] here = document.distances(row, col);
+            int goal = -1, best = Integer.MAX_VALUE;
+            for (Coin coin : coins) {
+                int at = Document.rowOf(coin.y) * Document.COLS + Document.colOf(coin.x);
+                if (here[at] >= 0 && here[at] < best) {
+                    best = here[at];
+                    goal = at;
+                }
+            }
+            if (other != null) {
+                int at = Document.rowOf(other.y) * Document.COLS + Document.colOf(other.x);
+                if (here[at] >= 0 && here[at] < best) goal = at;
+            }
+            steps = goal < 0 ? null : document.distances(goal / Document.COLS, goal % Document.COLS);
+        }
+        self.dx = self.dy = 0;
+        if (steps == null) return;
+        int bestRow = row, bestCol = col, least = steps[row * Document.COLS + col] < 0 ? Integer.MAX_VALUE : steps[row * Document.COLS + col];
+        for (int way = 0; way < 4; way++) {
+            int r = row + (way == 0 ? -1 : way == 1 ? 1 : 0), c = col + (way == 2 ? -1 : way == 3 ? 1 : 0);
+            if (r < 0 || c < 1 || r >= Document.ROWS || c >= Document.COLS) continue;
+            int left = steps[r * Document.COLS + c];
+            if (left < 0 || left >= least) continue;
+            least = left;
+            bestRow = r;
+            bestCol = c;
+        }
+        double toX = bestCol * Document.CELL_W - self.x, toY = Document.middle(bestRow) - self.y;
+        if (Math.abs(toX) > 1.2) self.dx = toX > 0 ? 1 : -1;
+        if (Math.abs(toY) > 1.2 && (bestRow == row || self.dx == 0)) self.dy = toY > 0 ? 1 : -1;
+        if (self.dx != 0 || self.dy != 0) turn(self, Math.toDegrees(Math.atan2(self.dy, self.dx)), 12);
+    }
+
+    private static void turn(Member self, double wanted, double most) {
+        double gap = ((wanted - self.angle) % 360 + 540) % 360 - 180;
+        self.angle += Math.max(-most, Math.min(most, gap));
+        self.touched = true;
     }
 
     private static Member nearest(Member self, List<Member> members) {
@@ -57,43 +101,5 @@ final class Worker {
             if (best == null || Math.hypot(p.x - self.x, p.y - self.y) < Math.hypot(best.x - self.x, best.y - self.y)) best = p;
         }
         return best;
-    }
-
-    /** 가끔 뛰고(2), 높이가 많이 다르면 북마크로 옮긴다(-1, 1). 0이면 아무것도 안 한다. */
-    int whim(long now) {
-        if (now >= walkUntil) return 0;
-        if (climb != 0 && random.nextInt(40) == 0) return climb;
-        return random.nextInt(34) == 0 ? 2 : 0;
-    }
-
-    private boolean plan(Member self, List<Member> members, PathResolver resolver, Environment.Air air) {
-        List<Member> others = new ArrayList<>();
-        for (Member p : members) {
-            if (p != self && p.alive) others.add(p);
-        }
-        if (others.isEmpty()) return false;
-        others.sort((a, b) -> Double.compare(Math.hypot(a.x - self.x, a.y - self.y), Math.hypot(b.x - self.x, b.y - self.y)));
-        Member other = others.get(random.nextInt(3) > 0 ? 0 : random.nextInt(others.size()));
-        int facing = other.x >= self.x ? 1 : -1;
-        double best = 60;
-        for (int angle = 28; angle <= 84; angle += 4) {
-            for (int power = 28; power <= 100; power += 4) {
-                double miss = resolver.miss(self, other, air, angle, power, facing);
-                if (miss >= best) continue;
-                best = miss;
-                wantedAngle = angle;
-                wantedPower = power;
-            }
-        }
-        if (best >= 60) return false;
-        self.facing = facing;
-        self.runner = Runner.values()[random.nextInt(5) == 0 ? 1 + random.nextInt(2) : 0];
-        wantedAngle = clamp(wantedAngle + (int) Math.round(random.nextGaussian() * 1.5), 5, 89);
-        wantedPower = clamp(wantedPower + (int) Math.round(random.nextGaussian() * 2.4), 10, 100);
-        return true;
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
     }
 }

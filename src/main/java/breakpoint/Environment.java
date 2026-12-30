@@ -7,12 +7,12 @@ final class Environment {
 
     enum Kind { CLEAR, GALE, RAIN, SNOW, FOG, TYPHOON }
 
-    static final double WIND = 0.0012;
-    static final double EYE_REACH = 80;
-    private static final double EYE_PULL = 0.046;
-    private static final int EYE_TICKS = 420;
+    /** 바람 1이 1초 동안 미는 거리. */
+    private static final double WIND = 3;
+    private static final double EYE_REACH = 90;
+    private static final double EYE_PULL = 0.35;
 
-    /** 어느 한때의 값. 날아가는 동안에는 떠날 때의 값을 그대로 쓴다. */
+    /** 어느 한때의 값. */
     static final class Air {
         final Kind kind;
         final int wind;
@@ -25,20 +25,19 @@ final class Environment {
             this.eyeY = eyeY;
         }
 
-        /** 값 하나를 한 틱만큼 옮긴다. */
-        void push(PathResolver.Trace trace) {
-            trace.vx += wind * WIND * trace.drift;
-            if (kind != Kind.TYPHOON || trace.age > EYE_TICKS) return;
-            double dx = eyeX - trace.x, dy = eyeY - trace.y, distance = Math.hypot(dx, dy);
-            if (distance > EYE_REACH || distance < 1) return;
-            double pull = EYE_PULL * (1 - distance / EYE_REACH) * trace.drift / distance;
-            trace.vx += (dx * .55 - dy) * pull;
-            trace.vy += (dy * .55 + dx) * pull;
+        /** 넘어가는 동안 밀려서 내려앉는 자리를 정한다. */
+        double[] settle(double x, double y, int millis) {
+            double toX = x + wind * WIND * millis / 1000, toY = y;
+            if (kind == Kind.TYPHOON && Math.hypot(eyeX - toX, eyeY - toY) < EYE_REACH) {
+                toX += (eyeX - toX) * EYE_PULL;
+                toY += (eyeY - toY) * EYE_PULL;
+            }
+            return new double[] {Math.max(4, Math.min(Document.W - 4, toX)), Math.max(4, Math.min(Document.H - 4, toY))};
         }
 
         /** 젖으면 조금 더 넓게, 눈이 쌓이면 조금 덜 지워진다. */
-        int radius(Runner runner) {
-            return kind == Kind.SNOW ? runner.radius * 4 / 5 : kind == Kind.RAIN ? runner.radius * 6 / 5 : runner.radius;
+        int radius() {
+            return kind == Kind.SNOW ? Runner.RADIUS * 4 / 5 : kind == Kind.RAIN ? Runner.RADIUS * 6 / 5 : Runner.RADIUS;
         }
 
         Json describe() {
@@ -72,7 +71,7 @@ final class Environment {
         if (kind == Kind.TYPHOON) wind = side * (7 + random.nextInt(4));
         else if (kind == Kind.GALE) wind = side * (6 + random.nextInt(3));
         boolean changed = kind != air.kind;
-        air = new Air(kind, wind, 100 + random.nextInt(Document.W - 200), 30 + random.nextInt(Document.H / 2));
+        air = new Air(kind, wind, 100 + random.nextInt(Document.W - 200), 60 + random.nextInt(Document.H - 120));
         return changed;
     }
 
