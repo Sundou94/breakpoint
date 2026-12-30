@@ -18,14 +18,26 @@ const input = new TextField(document.getElementById('line'));
 const held = new Set();
 let chargeStart = 0, moving = 0, angleAt = 0, sentAim = '', sentAt = 0, down = null;
 
-const shell = new Shell(ui, game, field, source, input, { join, charge });
+const shell = new Shell(ui, game, field, source, input, { join, charge, release });
 
 function join() {
   const name = input.element.value.trim();
   if (!name) return;
   localStorage.setItem('breakpoint.name', name);
   input.close();
-  game.join(name, shell.dialog.chassis);
+  game.join(name, shell.dialogs.room);
+}
+
+/** 누르고 있던 것을 모두 놓는다. 모으던 힘은 쏘지 않고 버린다. */
+function release() {
+  held.clear();
+  down = null;
+  if (!chargeStart) return;
+  chargeStart = 0;
+  field.charging = false;
+  game.mine.power = field.lastPower;
+  game.mine.chargedAt = 0;
+  game.send(`aim ${game.mine.angle} ${game.mine.power}`);
 }
 
 function charge(on) {
@@ -43,7 +55,7 @@ function charge(on) {
 // ---------------------------------------------------------------- 조종
 
 function control(now) {
-  const me = game.mine, typing = input.owner !== null, ok = game.canDrive && !typing && shell.inArena;
+  const me = game.mine, typing = input.owner !== null, ok = game.canDrive && !typing && shell.inArena && !shell.dialogs.open;
   const want = ok && !chargeStart ? Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft')) : 0;
   if (want !== moving) {
     moving = want;
@@ -76,26 +88,31 @@ function control(now) {
 }
 
 addEventListener('keydown', (e) => {
-  if (e.isComposing) return;
+  // 숨기기 키는 글을 쓰던 중이든 창이 떠 있든 가장 먼저 듣는다.
+  if (e.code === 'Escape' || e.key === 'Escape') {
+    e.preventDefault();
+    if (!e.repeat) shell.toggleGame();
+    return;
+  }
+  if (e.isComposing || shell.hidden) return;
   if (input.owner !== null) {
     if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       e.preventDefault();
       if (input.is('name')) join();
       else input.submit(input.element.value);
-    } else if (e.code === 'Escape' && input.is('chat')) input.close();
+    }
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.code === 'Escape') {
-    if (shell.popup) shell.popup = null;
-    else shell.playing = !shell.playing;
-  } else if (e.code === 'Enter') {
+  if (e.code === 'Enter') {
     e.preventDefault();
-    shell.openTerminal();
+    if (shell.dialogs.open) shell.dialogs.apply();
+    else shell.openTerminal();
   } else if (e.code === 'Space') {
     e.preventDefault();
-    if (!e.repeat && shell.inArena) charge(true);
+    if (!e.repeat && shell.inArena && !shell.dialogs.open) charge(true);
   } else if (/^Digit[123]$/.test(e.code)) game.send(`weapon ${Number(e.code[5]) - 1}`);
+  else if (/^Digit[45]$/.test(e.code)) game.send(`item ${Number(e.code[5]) - 4}`);
   else if (e.code.startsWith('Arrow')) {
     e.preventDefault();
     held.add(e.code);
@@ -172,7 +189,7 @@ function frame() {
   ui.mouse.still = (ui.mouse.still || 0) + 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   shell.draw(w, h, now, dpr);
-  document.title = game.myTurn ? '● breakpoint – Arena.java' : 'breakpoint – Arena.java';
+  document.title = game.myTurn && !shell.hidden ? '● breakpoint – Arena.java' : 'breakpoint – Arena.java';
   requestAnimationFrame(frame);
 }
 

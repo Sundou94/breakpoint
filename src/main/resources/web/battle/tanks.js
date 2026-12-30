@@ -7,10 +7,10 @@ import { flat, TONE } from './pixels.js';
  */
 
 export const CHASSIS = [
-  { name: 'Beetle', note: '여섯 다리 딱정벌레' },
-  { name: 'Crawler', note: '모니터를 얹은 무한궤도' },
-  { name: 'Kettle', note: '연기 나는 보일러' },
-  { name: 'Walker', note: '두 다리 외눈박이' },
+  { name: 'Beetle', note: '멀리 움직임', hp: 100, fuel: 160, force: 100, drift: 100 },
+  { name: 'Crawler', note: '튼튼하지만 느림', hp: 130, fuel: 80, force: 100, drift: 100 },
+  { name: 'Kettle', note: '세게 때리지만 약함', hp: 90, fuel: 100, force: 120, drift: 100 },
+  { name: 'Walker', note: '바람에 덜 밀림', hp: 100, fuel: 110, force: 100, drift: 60 },
 ];
 
 export const PIVOT = 11;

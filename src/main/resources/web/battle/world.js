@@ -26,6 +26,8 @@ export class World {
     this.scorch = new Float32Array(this.w * this.h);
     this.decor = new Float32Array(this.w * this.h);
     this.tufts = [];
+    this.tops = new Int16Array(this.w);
+    this.snow = new Float32Array(this.w);
     this.embers = [];
     this.bury();
     this.plant();
@@ -53,6 +55,7 @@ export class World {
         else this.scorch[i] = Math.max(this.scorch[i], 1 - (Math.sqrt(d) - r) / 5);
       }
     }
+    for (let x = Math.max(0, cx - r); x <= Math.min(this.w - 1, cx + r); x++) if (this.tops[x] >= cy - r - 2) this.snow[x] = 0;
     this.embers.push({ x: cx, y: cy, r, at: now });
     this.bake(cx - r - REACH, cy - r - REACH, cx + r + REACH, cy + r + REACH);
   }
@@ -117,6 +120,7 @@ export class World {
         if (far[i]) far[i] = Math.min(far[i], read(x + 1, y) + 1, read(x, y + 1) + 1, read(x + 1, y + 1) + 1.4, read(x - 1, y + 1) + 1.4);
       }
     }
+    for (let x = x0; x < x1; x++) this.tops[x] = this.surface(x);
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = y * this.w + x;
@@ -151,18 +155,32 @@ export class World {
       if (wy < 0 || wy >= h) continue;
       const from = Math.max(0, -camX), to = Math.min(px.w, w - camX);
       const src = wy * w + camX, dst = y * px.w;
-      for (let x = from; x < to; x++) px.light[dst + x] = shade[src + x];
+      for (let x = from; x < to; x++) {
+        // 빈 하늘은 건너뛰어야 먼저 그려 둔 바람과 소용돌이가 지워지지 않는다.
+        if (shade[src + x] > 0) px.light[dst + x] = shade[src + x];
+      }
     }
+    const gust = Math.max(-5, Math.min(5, wind)), quick = 1 + Math.abs(wind) * 0.14;
     for (const t of this.tufts) {
       if (!this.isSolid(t.x, t.y) || this.isSolid(t.x, t.y - 1)) continue;
-      const sway = Math.sin(now * 0.0021 + t.x * 0.13) * 0.7 + Math.sin(now * 0.0047 + t.x * 0.31) * 0.35 + wind * 0.32 + t.bend - 0.5;
+      const sway = Math.sin(now * 0.0021 * quick + t.x * 0.13) * 0.7 + Math.sin(now * 0.0047 * quick + t.x * 0.31) * 0.35 + gust * 0.36 + t.bend - 0.5;
       for (let k = 0; k < t.tall; k++) {
         const lean = Math.round((sway * k * k) / 7);
         px.set(t.x - camX + lean, t.y - camY - 1 - k, flat(k === t.tall - 1 ? 8 : 5));
       }
     }
+    this.drawSnow(px, camX, camY);
     this.embers = this.embers.filter((e) => now - e.at < 3200);
     for (const e of this.embers) this.smoulder(px, e, camX, camY, now);
+  }
+
+  /** 하늘이 보이는 겉면에만 쌓인다. */
+  drawSnow(px, camX, camY) {
+    for (let x = Math.max(0, camX); x < Math.min(this.w, camX + px.w); x++) {
+      const deep = this.snow[x] * (2.4 + 2.2 * noise(x / 9, 1, this.seed));
+      if (deep < 0.5 || this.tops[x] >= this.h) continue;
+      for (let k = 0; k < deep; k++) px.set(x - camX, this.tops[x] - camY - 1 + k, flat(k < 1 ? 11 : k < deep - 1 ? 9 : 7));
+    }
   }
 
   /** 갓 파인 자리의 달아오른 테두리가 식어 간다. */

@@ -1,7 +1,8 @@
-import { shellAt } from '../game.js';
+import { ITEMS, push, shellAt } from '../game.js';
 import { digits, flat, hash, Pixels, TONE } from './pixels.js';
 import { Particles } from './particles.js';
 import { drawTank, MUZZLE, PIVOT } from './tanks.js';
+import { WeatherFx } from './weather.js';
 import { World } from './world.js';
 
 /** 편집기 안의 전장. 뒤에는 진짜 소스가 비치고, 그 위에서 싸운다. */
@@ -23,6 +24,7 @@ export class Field {
     this.game = game;
     this.source = source;
     this.fx = new Particles();
+    this.sky = new WeatherFx();
     this.views = new Map();
     this.cam = { x: 180, y: 40, vx: 0, vy: 0 };
     this.shake = 0;
@@ -40,6 +42,7 @@ export class Field {
     game.on('boom', (e) => this.onBoom(e));
     game.on('bore', (e) => this.onBore(e));
     game.on('fork', (e) => this.onFork(e));
+    game.on('item', (e) => this.onItem(e));
     game.on('result', () => { this.partyUntil = this.clock + 5200; });
   }
 
@@ -83,8 +86,40 @@ export class Field {
       view.hurt = 5;
       view.kickX = clamp((view.x - e.x) * 0.3, -5, 5);
       fx.word(`-${hit.damage}`, view.x, view.y - 46, TONE.WARM);
+      if (hit.blocked) this.fx.rings.push({ x: view.x, y: view.y - 7, r: 15, speed: 1.6, life: 22, age: 0, width: 2.4 });
       if (hit.hp <= 0) this.wreck(view, 16);
     }
+  }
+
+  /** 아이템마다 다른 신호를 남겨서 남이 무엇을 썼는지 보이게 한다. */
+  onItem(e) {
+    const { fx } = this, view = this.views.get(e.id), name = ITEMS[e.item].name;
+    if (!view) return;
+    const y = view.y - 8, ring = (r, speed, age = 0) => fx.rings.push({ x: view.x, y: view.y - 8, r, speed, life: 20, age, width: 1.8 });
+    fx.light(view.x, y, 46, 0.7, 16);
+    if (name === 'Move Refactor') {
+      for (let i = 0; i < 60; i++) fx.spark(view.x + (Math.random() - 0.5) * 24, view.y - Math.random() * 18, { vx: (Math.random() - 0.5) * 0.8, vy: -0.6 - Math.random() * 1.8, g: -0.01, life: 40, tail: 1 });
+      ring(16, -0.8);
+      Object.assign(view, { x: e.x, y: e.y, vy: 0, squash: 0.9 });
+      const p = this.game.players.find((each) => each.id === e.id);
+      if (p) Object.assign(p, { x: e.x, y: e.y });
+      ring(3, 1.7);
+      fx.light(e.x, e.y - 8, 50, 0.9, 18);
+      fx.dust(e.x - 8, e.y, -1, 5);
+      fx.dust(e.x + 8, e.y, 1, 5);
+    } else if (name === 'HotSwap') {
+      fx.word('+35', view.x, view.y - 46, TONE.GRAY);
+      for (let i = 0; i < 26; i++) fx.spark(view.x + (Math.random() - 0.5) * 28, view.y - Math.random() * 6, { vx: 0, vy: -0.5 - Math.random() * 1.3, g: 0, life: 34, tail: 1 });
+    } else if (name === 'Rerun') {
+      ring(5, 1.1);
+      ring(5, 1.1, -9);
+    } else ring(4, name === '@Override' ? 2.2 : 0.9);
+  }
+
+  /** 태풍이 배경의 글자를 하나씩 뜯어 간다. */
+  pluck(x, y) {
+    if (!this.sheet || this.fx.glyphs.length > 70) return;
+    this.shatter(x, y, 5, 0.5);
   }
 
   onBore(e) {
@@ -106,9 +141,9 @@ export class Field {
   }
 
   /** 폭발에 휩쓸린 코드 글자를 배경에서 지우고 날려 보낸다. */
-  shatter(cx, cy, r) {
+  shatter(cx, cy, r, power = 1.9) {
     if (!this.sheet) return;
-    const { cell, line, scale } = this.sheet, cw = cell / scale;
+    const { cell, line, scale } = this.sheet, cw = cell / scale, wipe = this.sheet.canvas.getContext('2d');
     BACKDROP.forEach((name, col) => {
       const lines = this.linesOf(name);
       const from = Math.floor((cy - r + SKY) / line), to = Math.ceil((cy + r + SKY) / line);
@@ -120,12 +155,17 @@ export class Field {
             at++;
             if (ch === ' ' || Math.hypot(x - cx, y - cy) > r || this.erased.has(key) || x > (col + 1) * COLUMN - 8) continue;
             this.erased.add(key);
-            if (!this.world.isSolid(x, y)) this.fx.glyph(ch, color, x, y, cx, cy + 5, 1.9);
+            wipe.clearRect((x - cw / 2) * scale, (y + SKY - line / 2) * scale, cell, line * scale);
+            if (!this.world.isSolid(x, y)) this.fx.glyph(ch, color, x, y, cx, cy + 5, power);
           }
         }
       }
     });
-    this.sheet.dirty = true;
+  }
+
+  /** 편집기 맨 위에 걸린 줄. 게임을 숨길 때 소스가 같은 자리에서 이어진다. */
+  topRow() {
+    return this.world && this.scale ? Math.max(0, Math.floor((this.cam.y + SKY) / Math.round(22 / this.scale))) : 0;
   }
 
   linesOf(name) {
@@ -161,6 +201,7 @@ export class Field {
       this.views.delete(id);
     }
     if (game.shot) this.trails(game.shot);
+    this.sky.step(this);
     for (const m of this.motes) {
       m.x += (game.wind * 0.17 + Math.sin(now * 0.0004 + m.z * 9) * 0.05) * m.z;
       m.y += 0.05 * m.z + Math.sin(now * 0.001 + m.z * 20) * 0.03;
@@ -211,7 +252,7 @@ export class Field {
     if (p.alive && v.dead) v.dead = false;
     if (!p.alive && !v.wreckIn && !v.dead) this.wreck(v, 1);
     if (v.dead && Math.random() < 0.16) this.fx.smoke(v.x + Math.random() * 8 - 4, v.y - 9, { light: 0.24, life: 80, r: 1.6 });
-    else if (p.alive && p.hp < 45 && Math.random() < 0.06) this.fx.smoke(v.x - p.facing * 4, v.y - 12, { light: 0.3, r: 1.2 });
+    else if (p.alive && p.hp < p.maxHp * 0.45 && Math.random() < 0.06) this.fx.smoke(v.x - p.facing * 4, v.y - 12, { light: 0.3, r: 1.2 });
     if (!v.dead && p.chassis === 2 && Math.random() < (v.still < 5 ? 0.3 : 0.05)) {
       const a = v.tilt, lx = -8 * p.facing;
       this.fx.smoke(v.x + lx * Math.cos(a) + 20 * Math.sin(a), v.y - 20 * Math.cos(a) + lx * Math.sin(a), { r: 1.1, light: 0.5, vy: -0.4 });
@@ -256,7 +297,7 @@ export class Field {
     const view = this.views.get(id) || [...this.views.values()][0];
     if (!view) return { x: this.world.w / 2, y: 180, quick: 0.05 };
     const facing = game.players.find((p) => p.id === id)?.facing || 1;
-    return { x: view.x + facing * 74, y: view.y - 30, quick: 0.055 };
+    return { x: view.x + facing * 74, y: view.y - (game.weather === 'TYPHOON' ? 62 : 30), quick: 0.055 };
   }
 
   limits() {
@@ -330,6 +371,7 @@ export class Field {
       const x = m.x - cx, y = m.y - cy, len = 1 + Math.round(Math.abs(game.wind) * 0.55 * m.z);
       if (!world.isSolid(m.x, m.y)) for (let i = 0; i < len; i++) px.set(x - i * Math.sign(game.wind), y, flat(m.z > 1 ? 4 : 2));
     }
+    this.sky.drawBack(px, cx, cy);
     world.draw(px, cx, cy, now, game.wind);
     for (const p of game.players) {
       const v = this.views.get(p.id);
@@ -339,14 +381,33 @@ export class Field {
         chassis: p.chassis, facing: p.facing, tilt: v.tilt, angle: v.angle, walk: v.walk, moving: v.still < 5, time: now + p.id * 700,
         recoil: v.recoil, squash: v.squash, active: p.id === game.active, dead: v.dead, hurt: v.hurt > 2 ? 1 : 0,
       });
+      if (p.shield && p.alive) this.dome(v.x - cx, v.y - cy - 7);
     }
     fx.drawBack(px, cx, cy);
+    this.sky.drawFront(px, cx, cy, game.wind, world);
+    if (this.sky.flash > 0.05) this.lit(this.sky.flash);
     if (game.shot) this.shells(game.shot, cx, cy);
     if (game.myTurn) this.aimGuide(cx, cy);
     const turn = game.turn;
     if (turn && !game.shot && game.phase === 'AIMING' && now - (turn.chargedAt || -9999) < 700 && turn.power > 0) this.gauge(turn, cx, cy);
     fx.drawFront(px, cx, cy);
     for (const word of fx.words) digits(px, word.text, word.x - cx, word.y - cy, flat(word.age < 6 ? 11 : word.age > 66 ? 5 : 8), word.tone);
+  }
+
+  /** Firewall을 두른 탱크. 끊어진 테두리가 천천히 돈다. */
+  dome(x, y) {
+    for (let a = 0; a < 72; a++) {
+      const t = (a / 72) * Math.PI * 2, gap = (a + ((this.clock * 0.012) | 0)) % 12;
+      if (gap > 8) continue;
+      this.px.set(x + Math.cos(t) * 18, y + Math.sin(t) * 18, flat(gap < 4 ? 10 : 6));
+      if (gap === 0) this.px.set(x + Math.cos(t) * 16, y + Math.sin(t) * 16, flat(5));
+    }
+  }
+
+  /** 번개가 치는 순간 땅과 탱크가 함께 밝아진다. */
+  lit(power) {
+    const { light, tone } = this.px;
+    for (let i = 0; i < light.length; i++) if (light[i] > 0 && tone[i] !== TONE.OUTLINE) light[i] = Math.min(1, light[i] * (1 + power * 0.9));
   }
 
   shells(shot, cx, cy) {
@@ -374,9 +435,15 @@ export class Field {
     const p = this.game.mine, v = this.views.get(p.id);
     if (!v) return;
     const m = this.muzzleOf(p, v), power = this.charging ? p.power : this.lastPower || 60, speed = (MAX_SPEED * power) / 100;
-    let x = m.x, y = m.y, vy = m.dy * speed;
+    const at = { x: m.x, y: m.y, vx: m.dx * speed, vy: m.dy * speed };
+    if (p.profiling) {
+      this.forecast(p, at, cx, cy);
+      return;
+    }
+    let { x, y, vy } = at;
+    const reach = this.game.weather === 'FOG' ? 4 : 9;
     const spacing = Math.max(3, Math.round(15 / Math.max(1, speed)));
-    for (let i = 1; i <= spacing * 9; i++) {
+    for (let i = 1; i <= spacing * reach; i++) {
       vy += GRAVITY;
       x += m.dx * speed;
       y += vy;
@@ -386,6 +453,23 @@ export class Field {
         const size = dot < 5 ? 2 : 1;
         this.px.rect(x - cx, y - cy, size, size, flat(Math.max(4, 9 - dot * 0.5)), TONE.WARM);
       }
+    }
+  }
+
+  /** Profiler를 켠 차례에는 날씨까지 넣어 떨어질 곳을 끝까지 그린다. */
+  forecast(p, at, cx, cy) {
+    const drift = p.calm ? 0 : p.chassis === 3 ? 0.6 : 1;
+    for (let tick = 1; tick < 700; tick++) {
+      at.vy += GRAVITY;
+      push(at, this.game, drift, tick);
+      at.x += at.vx;
+      at.y += at.vy;
+      if (at.y > this.world.h || this.world.isSolid(at.x, at.y)) break;
+      if (tick % 6 === 0) this.px.rect(at.x - cx, at.y - cy, 1, 1, flat(((tick / 6 + this.clock * 0.01) | 0) % 6 ? 6 : 9), TONE.WARM);
+    }
+    for (let i = -4; i <= 4; i++) {
+      this.px.set(at.x - cx + i, at.y - cy + i, flat(9), TONE.WARM);
+      this.px.set(at.x - cx + i, at.y - cy - i, flat(9), TONE.WARM);
     }
   }
 
@@ -424,7 +508,7 @@ export class Field {
     }
     const sheet = this.sheet;
     if (sheet.dirty) this.typeset(sheet);
-    ctx.globalAlpha = 0.4;
+    ctx.globalAlpha = 0.4 + this.sky.flash * 0.45;
     ctx.drawImage(sheet.canvas, toX(0), toY(-SKY), this.world.w * scale, (this.world.h + SKY) * scale);
     ctx.globalAlpha = 1;
   }
@@ -529,8 +613,8 @@ export class Field {
       if (p.alive) {
         ctx.fillStyle = '#1e1f22';
         ctx.fillRect(left + 6, y + 6, w - 12, 2);
-        ctx.fillStyle = p.hp > 40 ? '#9da0a8' : '#cf8e6d';
-        ctx.fillRect(left + 6, y + 6, ((w - 12) * p.hp) / 100, 2);
+        ctx.fillStyle = p.hp > p.maxHp * 0.4 ? '#9da0a8' : '#cf8e6d';
+        ctx.fillRect(left + 6, y + 6, ((w - 12) * p.hp) / p.maxHp, 2);
       }
       ctx.fillStyle = mine ? '#dfe1e5' : '#a8adb8';
       ctx.fillText(text, left + 7, y - 1.5);

@@ -1,12 +1,11 @@
-import { CHASSIS, drawTank } from '../battle/tanks.js';
-import { Pixels } from '../battle/pixels.js';
-import { WEAPONS } from '../game.js';
+import { ITEMS, WEAPONS, WEATHER } from '../game.js';
+import { Dialogs } from './dialogs.js';
 import { C, FONT } from './ui.js';
 
 /**
  * IDE 껍데기. 게임 기능은 모두 원래 IDE에 있을 법한 자리에 넣는다.
  *   실행 구성 = 무기, 실행 = 발사, 디버그 스레드 = 차례, 변수 = 조준과 체력,
- *   진행 막대 = 힘, 터미널 = 채팅, 테스트 결과 = 순위, 브랜치 = 지도
+ *   실행 전 작업(Before launch) = 아이템, 환경 변수 = 날씨, 진행 막대 = 힘, 터미널 = 채팅, 테스트 결과 = 순위, 브랜치 = 지도
  */
 
 const ARENA = 'src/main/java/breakpoint/Arena.java';
@@ -33,8 +32,12 @@ export class Shell {
     this.unread = 0;
     this.balloons = [];
     this.history = [];
-    this.dialog = { chassis: Math.floor(Math.random() * 4) };
-    this.thumbs = new Pixels(56, 44);
+    this.dialogs = new Dialogs(ui, game, input);
+    this.typed = '';
+    game.on('weather', (m) => {
+      const [, name, note] = WEATHER[m.kind];
+      this.notify(`WEATHER=${WEATHER[m.kind][0]}`, `${name}. ${note}`, 'wind', C.yellow);
+    });
     game.on('chat', () => { if (this.tool !== 'terminal') this.unread++; });
     game.on('result', (m) => {
       this.tool = 'run';
@@ -46,6 +49,26 @@ export class Shell {
     });
     game.on('turn', (p) => { if (p?.id === game.me) this.notify('Breakpoint reached', '내 차례. ↑↓ 각도, 스페이스 길게 눌러 발사', 'bug', C.red); });
     game.on('notice', (m) => { if (m.level === 'error') this.notify('Cannot run', m.text, 'bug', C.red); });
+  }
+
+  /** Esc 하나로 게임에 관한 것을 모두 걷어 낸다. 편집기와 창 배치는 그대로라서 화면이 튀지 않는다. */
+  get hidden() {
+    return !this.playing;
+  }
+
+  toggleGame() {
+    this.playing = !this.playing;
+    this.popup = null;
+    this.actions.release();
+    if (this.hidden) {
+      this.typed = this.input.is('name') ? this.input.element.value : '';
+      this.input.close();
+      this.scroll.set(ARENA, this.field.topRow() * 22);
+      return;
+    }
+    this.tab = ARENA;
+    this.balloons = [];
+    if (!this.game.joined) this.input.open('name', this.typed, 12, null);
   }
 
   get inArena() {
@@ -79,6 +102,7 @@ export class Shell {
     this.unread = 0;
     this.input.open('chat', '', 120, (text) => {
       if (text.trim()) this.game.send(`chat ${text}`);
+      else this.input.close();
       this.input.element.value = '';
     });
   }
@@ -89,7 +113,7 @@ export class Shell {
     const { ui } = this;
     ui.begin();
     ui.rect(0, 0, w, h, C.panel);
-    const treeW = this.treeOpen && w > 900 ? 248 : 0, bellW = this.bell ? 270 : 0;
+    const treeW = this.treeOpen && w > 900 ? 248 : 0, bellW = this.bell && !this.hidden ? 270 : 0;
     const toolH = this.tool ? Math.min(214, h * 0.32) : 0;
     const editor = { x: STRIPE + treeW, y: TITLE, w: w - STRIPE * 2 - treeW - bellW, h: h - TITLE - STATUS - toolH };
     this.titleBar(w);
@@ -99,9 +123,9 @@ export class Shell {
     if (bellW) this.notifications(w - STRIPE - bellW, TITLE, bellW, h - TITLE - STATUS - toolH);
     if (toolH) this.toolWindow(STRIPE, h - STATUS - toolH, w - STRIPE * 2, toolH, now);
     this.statusBar(w, h, now);
-    this.drawBalloons(w - STRIPE - 14, h - STATUS - toolH - 12, now);
+    if (!this.hidden) this.drawBalloons(w - STRIPE - 14, h - STATUS - toolH - 12, now);
     if (this.popup === 'config') this.configPopup(w);
-    if (!this.game.joined) this.joinDialog(w, h, now);
+    if (!this.hidden && this.dialogs.open) this.dialogs.draw(w, h, now, this.actions.join);
     this.tooltip(w, h);
   }
 
@@ -120,13 +144,14 @@ export class Shell {
     ui.icon('down', x, 12, C.soft);
 
     let right = w - 40;
-    ui.iconButton('bell', right, 6, 28, { tip: 'Notifications', on: this.bell, onColor: C.hover, onClick: () => { this.bell = !this.bell; } });
+    ui.iconButton('bell', right, 6, 28, { tip: 'Notifications', on: this.bell, onColor: C.hover, onClick: () => { if (!this.hidden) this.bell = !this.bell; } });
     right -= 44;
-    ui.iconButton('stop', right, 6, 28, {
-      tip: this.playing ? 'Stop (Esc): 전장 감추고 소스만 보기' : 'Resume (Esc): 전장 보기', color: C.red,
-      onClick: () => { this.playing = !this.playing; },
-    });
+    ui.iconButton('stop', right, 6, 28, { tip: this.hidden ? 'Stop' : 'Stop (Esc): 게임 숨기기', color: C.red, onClick: () => this.toggleGame() });
     right -= 32;
+    if (this.hidden) {
+      this.quietButtons(right);
+      return;
+    }
     const lobby = game.phase === 'LOBBY' && !game.shot;
     ui.iconButton('bug', right, 6, 28, { tip: 'Debug: 연습 상대 부르기', color: C.green, disabled: !lobby, onClick: () => game.send('bot') });
     right -= 32;
@@ -143,12 +168,40 @@ export class Shell {
     ui.icon('down', right + boxW - 21, 12);
     ui.hit(right, 6, boxW, 28, { cursor: 'pointer', tip: 'Run Configuration: 무기 고르기 (1, 2, 3)', onClick: () => { this.popup = this.popup ? null : 'config'; } });
     this.configX = right;
+    if (!lobby && me?.playing && me.alive) this.itemButtons(right - 14, me);
+  }
+
+  /** 숨긴 동안의 실행 버튼들. 누르면 아무 일도 하지 않는 평범한 모습만 남긴다. */
+  quietButtons(right) {
+    const { ui } = this;
+    ui.icon('bug', right + 6, 12, C.green);
+    ui.icon('run', right - 26, 12, C.green);
+    const x = right - 38 - ui.measure('Main') - 56;
+    ui.icon('terminal', x + 8, 12, C.blue);
+    ui.text('Main', x + 30, 20);
+    ui.icon('down', x + ui.measure('Main') + 35, 12);
+  }
+
+  itemButtons(right, me) {
+    const { ui, game } = this;
+    ui.rect(right + 4, 13, 1, 14, C.edge);
+    [...me.items].reverse().forEach((id, back) => {
+      const slot = me.items.length - 1 - back, item = ITEMS[id], used = me.spent.includes(id), w = ui.measure(item.name) + 56;
+      right -= w;
+      const live = game.myTurn && !used, hot = live && ui.over(right, 6, w, 28);
+      if (hot) ui.rect(right, 6, w, 28, C.hover, 6);
+      ui.icon(used ? 'check' : item.icon, right + 6, 12, used ? '#5a5d63' : live ? C.orange : C.soft);
+      ui.text(item.name, right + 27, 20, used ? '#5a5d63' : live ? C.text : C.soft);
+      ui.text(slot + 4, right + w - 20, 20, used ? '#5a5d63' : C.faint, FONT.small);
+      ui.hit(right, 6, w, 28, { cursor: live ? 'pointer' : 'default', tip: `${item.note} (${slot + 4})`, onClick: () => { if (live) game.send(`item ${slot}`); } });
+      right -= 4;
+    });
   }
 
   configPopup(w) {
-    const { ui, game } = this, me = game.mine, x = Math.min(this.configX, w - 330), y = TITLE + 2, width = 316;
+    const { ui, game } = this, me = game.mine, x = Math.min(this.configX, w - 330), y = TITLE + 2, width = 316, lobby = game.phase === 'LOBBY' && !game.shot;
     ui.hit(0, 0, w, 4000, { solid: true, onClick: () => { this.popup = null; } });
-    ui.shadow(x, y, width, 30 + WEAPONS.length * 44 + 8);
+    ui.shadow(x, y, width, 30 + WEAPONS.length * 44 + 8 + (lobby ? 38 : 0));
     ui.text('Run Configurations', x + 14, y + 17, C.faint, FONT.small);
     WEAPONS.forEach((weapon, i) => {
       const top = y + 30 + i * 44, left = me ? me.ammo[i] : -1, empty = left === 0;
@@ -160,6 +213,13 @@ export class Shell {
       ui.text(count, x + width - 22 - ui.measure(count, FONT.small), top + 21, C.soft, FONT.small);
       ui.hit(x + 6, top, width - 12, 42, { cursor: 'pointer', onClick: () => { game.send(`weapon ${i}`); this.popup = null; } });
     });
+    if (!lobby) return;
+    const top = y + 34 + WEAPONS.length * 44;
+    ui.rect(x + 10, top - 2, width - 20, 1, C.edge);
+    if (ui.over(x + 6, top + 2, width - 12, 30)) ui.rect(x + 6, top + 2, width - 12, 30, C.select, 5);
+    ui.text('Edit Configurations…', x + 16, top + 17);
+    ui.text('탱크, 아이템', x + width - 22 - ui.measure('탱크, 아이템', FONT.small), top + 17, C.faint, FONT.small);
+    ui.hit(x + 6, top + 2, width - 12, 30, { cursor: 'pointer', onClick: () => { this.popup = null; this.dialogs.editing = true; } });
   }
 
   stripes(w, h) {
@@ -169,10 +229,10 @@ export class Shell {
     ui.iconButton('folder', 5, TITLE + 6, 30, { tip: 'Project', on: this.treeOpen, onColor: '#43454a', onClick: () => { this.treeOpen = !this.treeOpen; } });
     TOOLS.forEach((tool, i) => {
       const y = h - STATUS - (TOOLS.length - i) * 36 - 4;
-      ui.iconButton(tool.icon, 5, y, 30, { tip: tool.label, on: this.tool === tool.id, onColor: '#43454a', onClick: () => this.toggleTool(tool.id) });
-      if (tool.id === 'terminal' && this.unread) ui.rect(27, y + 3, 7, 7, C.accent, 4);
+      ui.iconButton(tool.icon, 5, y, 30, { tip: tool.label, on: this.hidden ? Boolean(this.tool) && i === 0 : this.tool === tool.id, onColor: '#43454a', onClick: () => this.toggleTool(tool.id) });
+      if (tool.id === 'terminal' && this.unread && !this.hidden) ui.rect(27, y + 3, 7, 7, C.accent, 4);
     });
-    ui.iconButton('bell', w - STRIPE + 5, TITLE + 6, 30, { tip: 'Notifications', on: this.bell, onColor: '#43454a', onClick: () => { this.bell = !this.bell; } });
+    ui.iconButton('bell', w - STRIPE + 5, TITLE + 6, 30, { tip: 'Notifications', on: this.bell && !this.hidden, onColor: '#43454a', onClick: () => { if (!this.hidden) this.bell = !this.bell; } });
   }
 
   // ---------------------------------------------------------------- 프로젝트 창
@@ -248,7 +308,7 @@ export class Shell {
         if (picked) ui.rect(x, area.y + TABS - 3, width, 3, C.accent);
         ui.hit(x, area.y, width, TABS, { cursor: 'pointer', onClick: () => { this.tab = path; } });
         if (path !== ARENA) ui.iconButton('close', x + width - 26, area.y + 9, 20, { onClick: () => this.closeFile(path) });
-        else if (game.myTurn && !picked) ui.rect(x + width - 20, area.y + 16, 7, 7, C.orange, 4);
+        else if (game.myTurn && !picked && !this.hidden) ui.rect(x + width - 20, area.y + 16, 7, 7, C.orange, 4);
         x += width;
       }
     });
@@ -260,7 +320,7 @@ export class Shell {
       ui.hit(body.x, body.y, body.w, body.h, { cursor: 'text', onClick: () => { if (this.input.is('chat')) this.input.close(); }, onDrag: (dx, dy) => this.field.pan(dx, dy), onWheel: (dy, dx) => this.field.pan(-dx, -dy) });
       this.inspections(body);
       this.scrollbar(body);
-      if (game.joined && game.phase === 'LOBBY' && !game.result && !game.shot) this.shortcuts(body);
+      if (game.joined && !this.dialogs.open && game.phase === 'LOBBY' && !game.result && !game.shot) this.shortcuts(body);
     } else this.listing(body, this.tab);
     ui.rect(area.x, area.y + area.h - 1, area.w, 1, C.line);
   }
@@ -291,7 +351,7 @@ export class Shell {
     if (game.phase === 'LOBBY') return;
     const wind = game.wind === 0 ? '0' : `${game.wind < 0 ? '←' : '→'} ${Math.abs(game.wind)}`;
     const alive = game.players.filter((p) => p.playing && p.alive).length, left = game.secondsLeft;
-    const parts = [['wind', wind, C.text], ['alive', String(alive), C.green], ['timeout', game.phase !== 'AIMING' ? '…' : `${left}s`, left <= 7 && game.phase === 'AIMING' ? C.orange : C.text]];
+    const parts = [['env', WEATHER[game.weather][0], game.weather === 'TYPHOON' ? C.orange : C.text], ['wind', wind, C.text], ['alive', String(alive), C.green], ['timeout', game.phase !== 'AIMING' ? '…' : `${left}s`, left <= 7 && game.phase === 'AIMING' ? C.orange : C.text]];
     let width = 12;
     for (const [k, v] of parts) width += ui.measure(k, FONT.small) + ui.measure(v, FONT.bold) + 22;
     let x = body.x + body.w - width - 14;
@@ -321,7 +381,7 @@ export class Shell {
 
   shortcuts(body) {
     const { ui, game } = this, ready = game.players.filter((p) => p.playing).length;
-    const rows = [['이동', '← →'], ['포신 각도', '↑ ↓'], ['발사', 'Space 길게'], ['무기', '1  2  3'], ['채팅', 'Enter'], ['소스만 보기', 'Esc']];
+    const rows = [['이동', '← →'], ['포신 각도', '↑ ↓'], ['발사', 'Space 길게'], ['무기', '1  2  3'], ['아이템', '4  5'], ['채팅', 'Enter'], ['게임 숨기기, 다시 보기', 'Esc']];
     const w = 330, h = 92 + rows.length * 25, x = Math.round(body.x + (body.w - w) / 2), y = body.y + 22;
     ui.shadow(x, y, w, h);
     ui.text('Keymap', x + 20, y + 24, C.text, FONT.title);
@@ -336,20 +396,30 @@ export class Shell {
   // ---------------------------------------------------------------- 아래 도구 창
 
   toolWindow(x, y, w, h, now) {
-    const { ui, game } = this, tool = TOOLS.find((t) => t.id === this.tool);
+    const { ui, game } = this, tool = this.hidden ? TOOLS[0] : TOOLS.find((t) => t.id === this.tool);
     ui.rect(x, y, w, h, C.panel);
     ui.rect(x, y, w, 1, C.line);
     let left = x + 14 + ui.text(tool.label, x + 14, y + 18, C.text, FONT.bold) + 18;
-    const session = this.tool === 'terminal' ? 'Local' : `breakpoint :${location.port || 80}`, tabW = ui.measure(session) + 40;
+    const session = this.hidden ? 'Main' : this.tool === 'terminal' ? 'Local' : `breakpoint :${location.port || 80}`, tabW = ui.measure(session) + 40;
     ui.rect(left, y + 33, tabW, 2, C.accent);
-    ui.rect(left + 10, y + 14, 8, 8, game.online ? C.green : C.red, 4);
+    ui.rect(left + 10, y + 14, 8, 8, game.online || this.hidden ? C.green : C.red, 4);
     ui.text(session, left + 26, y + 18);
     ui.rect(x, y + 35, w, 1, C.line);
     ui.iconButton('down', x + w - 34, y + 5, 26, { tip: 'Hide', onClick: () => this.toggleTool(this.tool) });
     const body = { x, y: y + 36, w, h: h - 36 };
-    if (this.tool === 'debug') this.debugPanel(body);
+    if (this.hidden) this.serverLog(body);
+    else if (this.tool === 'debug') this.debugPanel(body);
     else if (this.tool === 'run') this.runPanel(body);
     else this.terminal(body, now);
+  }
+
+  /** 숨긴 동안에는 서버를 켰을 때 나오는 말만 보인다. */
+  serverLog(b) {
+    const { ui } = this, port = location.port || 80;
+    ui.rect(b.x, b.y, b.w, b.h, C.editor);
+    ['java -jar breakpoint.jar', '', '  breakpoint is running', '', `  This computer : http://localhost:${port}`, '', '  Stop with Ctrl+C'].forEach((line, i) => {
+      ui.text(line, b.x + 16, b.y + 16 + i * 20, i ? '#bcbec4' : C.faint, FONT.code);
+    });
   }
 
   debugPanel(b) {
@@ -366,7 +436,7 @@ export class Shell {
     ui.clip(b.x, b.y, b.w, b.h, () => {
       game.players.forEach((p, i) => {
         const y = b.y + 5 + i * ROW, active = p.id === game.active && game.phase !== 'LOBBY';
-        const state = !p.online ? 'DETACHED' : !p.playing ? 'WATCHING' : !p.alive ? 'TERMINATED' : active ? 'RUNNING' : game.phase === 'LOBBY' ? 'NEW' : 'WAITING';
+        const state = !p.online ? 'DETACHED' : !p.playing ? 'WATCHING' : !p.alive ? 'TERMINATED' : active ? 'RUNNING' : game.phase === 'LOBBY' ? (p.ready ? 'READY' : 'EDITING') : 'WAITING';
         if (active) ui.rect(b.x + 6, y, b.w - 12, ROW, C.select, 4);
         ui.icon(p.alive ? 'thread' : 'close', b.x + 14, y + 4, p.alive ? (active ? C.orange : C.green) : C.faint);
         const color = p.alive ? C.text : C.faint, name = ui.text(`"${p.name}"`, b.x + 38, y + 12, color, FONT.ui, 118);
@@ -374,7 +444,7 @@ export class Shell {
         ui.text(state, b.x + b.w - 92, y + 12, active ? C.orange : C.faint, FONT.small);
         if (p.playing) {
           ui.rect(b.x + b.w - 128, y + 10, 28, 4, '#1e1f22', 2);
-          if (p.hp > 0) ui.rect(b.x + b.w - 128, y + 10, (28 * p.hp) / 100, 4, p.hp > 40 ? C.green : C.orange, 2);
+          if (p.hp > 0) ui.rect(b.x + b.w - 128, y + 10, (28 * p.hp) / p.maxHp, 4, p.hp > p.maxHp * 0.4 ? C.green : C.orange, 2);
         }
       });
       if (!game.players.length) ui.text('Not connected', b.x + 16, b.y + 18, C.faint);
@@ -386,10 +456,10 @@ export class Shell {
     if (!p) return;
     const wind = game.phase === 'LOBBY' ? '0' : `${game.wind}`, rows = [
       ['this', `{Player@${p.id}} "${p.name}"`, C.soft], ['angle', p.angle, '#2aacb8'], ['power', p.power, '#2aacb8'],
-      ['wind', wind, '#2aacb8'], ['fuel', p.fuel, '#2aacb8'], ['weapon', WEAPONS[p.weapon].name, C.purple], ['hp', p.hp, '#2aacb8'],
+      ['wind', wind, '#2aacb8'], ['env', `WEATHER=${WEATHER[game.weather][0]}`, '#6aab73'], ['weapon', WEAPONS[p.weapon].name, C.purple], ['fuel', p.fuel, '#2aacb8'], ['hp', p.hp, '#2aacb8'],
     ];
     ui.clip(b.x, b.y, b.w, b.h, () => rows.forEach(([name, value, color], i) => {
-      const y = b.y + 17 + i * 23;
+      const y = b.y + 15 + i * 21;
       ui.rect(b.x + 14, y - 5, 10, 10, i ? '#3d4b66' : '#4d4166', 2);
       const used = ui.text(name, b.x + 32, y, C.orange);
       ui.text('=', b.x + 38 + used, y, C.faint);
@@ -467,15 +537,15 @@ export class Shell {
       }
       x += ui.text(part, x, mid, i === parts.length - 1 ? C.soft : C.faint, FONT.small) + 2;
     });
-    const p = game.phase === 'LOBBY' ? game.mine : game.turn;
+    const p = this.hidden ? null : game.phase === 'LOBBY' ? game.mine : game.turn;
     let right = w - 14;
-    const cells = ['4 spaces', 'UTF-8', 'LF', p ? `${p.angle}:${p.power}` : '1:1'];
+    const cells = ['4 spaces', 'UTF-8', this.hidden && game.myTurn ? 'CRLF' : 'LF', p ? `${p.angle}:${p.power}` : '1:1'];
     cells.forEach((cell, i) => {
       right -= ui.measure(cell, FONT.small);
       ui.text(cell, right, mid, i === 3 ? C.text : C.soft, FONT.small);
       right -= 22;
     });
-    this.progress(right - 6, mid, now);
+    if (!this.hidden) this.progress(right - 6, mid, now);
   }
 
   /** 뒤에서 도는 작업의 진행 막대가 곧 발사하는 힘이다. */
@@ -530,39 +600,5 @@ export class Shell {
     const y = ui.mouse.y + 52 > h ? ui.mouse.y - 40 : ui.mouse.y + 22;
     ui.shadow(x, y, width, 28, 5);
     ui.text(hit.tip, x + 10, y + 14, C.text, FONT.small);
-  }
-
-  // ---------------------------------------------------------------- 접속 창
-
-  joinDialog(w, h, now) {
-    const { ui, input, dialog } = this, dw = 560, dh = 318, x = Math.round((w - dw) / 2), y = Math.round((h - dh) / 2.3);
-    ui.hit(0, 0, w, h, { solid: true });
-    ui.rect(0, 0, w, h, 'rgba(20,21,23,.6)');
-    ui.shadow(x, y, dw, dh, 10);
-    ui.text('Attach to Session', x + (dw - ui.measure('Attach to Session', FONT.bold)) / 2, y + 20, C.text, FONT.bold);
-    ui.rect(x + 1, y + 39, dw - 2, 1, C.line);
-    ui.text('Name:', x + 24, y + 70);
-    ui.rect(x + 96, y + 55, dw - 120, 30, C.editor, 4);
-    ui.frame(x + 96, y + 55, dw - 120, 30, input.is('name') ? C.accent : '#4e5157', 4, input.is('name') ? 2 : 1);
-    if (input.is('name')) input.draw(ui, x + 106, y + 70, dw - 142, FONT.ui, now);
-    ui.hit(x + 96, y + 55, dw - 120, 30, { cursor: 'text', onClick: () => input.element.focus() });
-    ui.text('Module:', x + 24, y + 118);
-    CHASSIS.forEach((chassis, i) => {
-      const cw = 104, cx = x + 96 + i * (cw + 6), cy = y + 100, on = dialog.chassis === i;
-      ui.rect(cx, cy, cw, 124, on ? '#2e3a52' : ui.over(cx, cy, cw, 124) ? '#323438' : C.editor, 6);
-      ui.frame(cx, cy, cw, 124, on ? C.accent : C.edge, 6, on ? 2 : 1);
-      this.thumbs.clear();
-      drawTank(this.thumbs, { x: 26, y: 38 }, { chassis: i, facing: 1, tilt: 0, angle: on ? 42 + Math.sin(now * 0.002) * 14 : 38, walk: on ? now * 0.012 : 0, moving: on, time: now, active: on });
-      this.thumbs.present(0, 0);
-      ui.ctx.imageSmoothingEnabled = false;
-      ui.ctx.drawImage(this.thumbs.canvas, 0, 0, 52, 42, cx, cy + 6, 104, 84);
-      ui.ctx.imageSmoothingEnabled = true;
-      ui.text(chassis.name, cx + (cw - ui.measure(chassis.name)) / 2, cy + 106, on ? C.text : C.soft);
-      ui.hit(cx, cy, cw, 124, { cursor: 'pointer', onClick: () => { dialog.chassis = i; input.element.focus(); } });
-    });
-    ui.text(CHASSIS[dialog.chassis].note, x + 96, y + 246, C.faint, FONT.small);
-    ui.text('성능은 모두 같음', x + dw - 24 - ui.measure('성능은 모두 같음', FONT.small), y + 246, C.faint, FONT.small);
-    const bw = ui.measure('Attach') + 36;
-    ui.button('Attach', x + dw - 24 - bw, y + dh - 44, { primary: true, w: bw, onClick: () => this.actions.join() });
   }
 }

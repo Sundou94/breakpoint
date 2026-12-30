@@ -11,8 +11,8 @@ final class Bot {
     private int wantedPower;
     private long fireAt;
 
-    void think(Player self, List<Player> players, Terrain terrain, int wind, long now) {
-        Ballistics lab = new Ballistics(terrain, players);
+    void think(Player self, List<Player> players, Terrain terrain, Weather weather, long now) {
+        Ballistics lab = new Ballistics(terrain, players, weather);
         double best = Double.MAX_VALUE;
         for (Player target : players) {
             if (target == self || !target.playing || !target.alive) continue;
@@ -21,7 +21,7 @@ final class Bot {
             self.facing = facing;
             for (int angle = 25; angle <= 82; angle += 3) {
                 for (int power = 30; power <= 100; power += 3) {
-                    double miss = lab.miss(self, target, angle, power, wind);
+                    double miss = lab.miss(self, target, angle, power);
                     if (miss < best) {
                         best = miss;
                         before = facing;
@@ -40,6 +40,16 @@ final class Bot {
         else self.weapon = Weapon.MAIN;
         self.power = 0;
         fireAt = now + 2200 + random.nextInt(700);
+    }
+
+    /** 쓸 만한 아이템이 있으면 고른다. 없으면 null. */
+    Item pickItem(Player self) {
+        for (Item item : self.items) {
+            if (self.spent.contains(item)) continue;
+            boolean hurt = self.hp < self.chassis.hp * .55;
+            if (item == Item.HOTSWAP || item == Item.MOVE ? hurt : random.nextInt(3) == 0) return item;
+        }
+        return null;
     }
 
     /** 사람처럼 포신을 천천히 돌리고 힘을 모은다. 쏠 때가 되면 true. */

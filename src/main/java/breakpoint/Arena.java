@@ -4,13 +4,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
- * 방 하나. 차례, 바람, 승패를 여기서만 정한다.
- * 모든 일은 스레드 하나에서 차례로 처리하므로 잠금이 필요 없다.
+ * 방 하나. 차례, 날씨, 승패를 여기서만 정한다.
+ * 모든 일은 Rooms의 스레드 하나에서 차례로 처리한다.
  */
 final class Arena {
 
@@ -19,56 +16,55 @@ final class Arena {
     static final int MAX_TANKS = 8;
     static final int TURN_MILLIS = 30_000;
     static final int RETURN_MILLIS = 8_000;
-    static final int TICK_MILLIS = 33;
+    static final int FORCE_MILLIS = 10_000;
 
-    private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor();
+    final int id;
     private final List<Player> players = new ArrayList<>();
     private final Random random = new Random();
     private final Bot bot = new Bot();
+    private final Weather weather = new Weather(random, System.getProperty("weather", ""));
 
     private Phase phase = Phase.LOBBY;
-    private Terrain terrain = new Terrain(0, random.nextInt(1 << 20));
+    private int round = random.nextInt(Terrain.BRANCHES.length);
+    private Terrain terrain = new Terrain(round, random.nextInt(1 << 20));
     private Player active;
-    private int wind;
-    private int round;
     private int nextId = 1;
     private long deadline;
+    private long warnedAt;
 
-    void start() {
-        loop.scheduleAtFixedRate(guard(this::tick), TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
+    Arena(int id) {
+        this.id = id;
     }
 
-    void submit(Runnable work) {
-        loop.execute(guard(work));
+    boolean isEmpty() {
+        return players.isEmpty();
     }
 
-    private static Runnable guard(Runnable work) {
-        return () -> {
-            try {
-                work.run();
-            } catch (RuntimeException broken) {
-                broken.printStackTrace();
-            }
-        };
+    Json summary() {
+        long people = players.stream().filter(p -> !p.bot).count();
+        return new Json().put("id", id).put("people", (int) people).put("tanks", players.size())
+                .put("branch", terrain.branch).put("busy", phase != Phase.LOBBY)
+                .put("owner", players.stream().filter(p -> !p.bot).min((a, b) -> a.id - b.id).map(p -> p.name).orElse(""));
     }
 
     // ---------------------------------------------------------------- 접속
 
-    void join(WebServer.Connection connection, String token, int chassis, String name) {
+    void join(WebServer.Connection connection, String token, String name) {
         Player player = find(token);
         if (player != null && player.connection == null) {
             log("info", player.name + " 다시 접속");
         } else {
             player = new Player(nextId++, token);
             player.name = unique(name);
-            player.chassis = Math.floorMod(chassis, 4);
+            player.reset();
             players.add(player);
             log("info", player.name + " 접속");
         }
         player.connection = connection;
         connection.player = player;
+        connection.arena = this;
         if (phase == Phase.LOBBY && !player.playing) place(player);
-        connection.send(Json.of("welcome").put("id", player.id));
+        connection.send(Json.of("welcome").put("id", player.id).put("room", id));
         connection.send(terrainMessage());
         broadcastRoom();
     }
@@ -110,7 +106,10 @@ final class Arena {
             case "aim":    aim(player, rest); break;
             case "weapon": choose(player, number(rest, 0)); break;
             case "fire":   fire(player, rest); break;
-            case "start":  startRound(); break;
+            case "item":   useItem(player, number(rest, -1)); break;
+            case "loadout": equip(player, rest, true); break;
+            case "draft":  equip(player, rest, false); break;
+            case "start":  askStart(player); break;
             case "bot":    addBot(); break;
             case "chat":   chat(player, rest); break;
             default:       break;
@@ -148,14 +147,95 @@ final class Arena {
         Player worker = new Player(nextId++, "");
         worker.bot = true;
         worker.name = unique("worker-1");
-        worker.chassis = random.nextInt(4);
+        worker.chassis = Chassis.values()[random.nextInt(Chassis.values().length)];
+        worker.items.clear();
+        while (worker.items.size() < Item.SLOTS) {
+            Item item = Item.values()[random.nextInt(Item.values().length)];
+            if (item != Item.PROFILER && !worker.items.contains(item)) worker.items.add(item);
+        }
         players.add(worker);
         place(worker);
         log("info", worker.name + " 시작 (연습 상대)");
         broadcastRoom();
     }
 
+    // ---------------------------------------------------------------- 고르기와 아이템
+
+    /** "탱크 아이템 아이템". 고르는 중에도 받아 두고, 정하면 준비 상태가 된다. */
+    private void equip(Player player, String rest, boolean done) {
+        if (phase != Phase.LOBBY) return;
+        String[] part = rest.trim().split(" ");
+        player.chassis = Chassis.values()[clamp(number(part[0], 0), 0, Chassis.values().length - 1)];
+        player.items.clear();
+        for (int i = 1; i < part.length && player.items.size() < Item.SLOTS; i++) {
+            Item item = Item.values()[clamp(number(part[i], 0), 0, Item.values().length - 1)];
+            if (!player.items.contains(item)) player.items.add(item);
+        }
+        player.ready = done;
+        if (player.playing && player.alive) {
+            player.hp = player.chassis.hp;
+            player.fuel = player.chassis.fuel;
+        }
+        broadcastRoom();
+    }
+
+    private void useItem(Player player, int slot) {
+        if (phase != Phase.AIMING || player != active || slot < 0 || slot >= player.items.size()) return;
+        Item item = player.items.get(slot);
+        boolean useless = item == Item.HOTSWAP && player.hp >= player.chassis.hp;
+        if (useless || player.spent.contains(item)) return;
+        apply(player, item);
+        broadcastRoom();
+    }
+
+    private void apply(Player player, Item item) {
+        player.spent.add(item);
+        switch (item) {
+            case RERUN:    player.rerun = true; break;
+            case HOTSWAP:  player.hp = Math.min(player.chassis.hp, player.hp + Item.REPAIR); break;
+            case OVERRIDE: player.calm = true; break;
+            case FIREWALL: player.shield = true; break;
+            case PROFILER: player.profiling = true; break;
+            case MOVE:     relocate(player); break;
+            default:       break;
+        }
+        log("info", player.name + " ▸ " + item.title);
+        broadcast(Json.of("item").put("id", player.id).put("item", item.ordinal())
+                .put("x", player.x).put("y", player.y));
+    }
+
+    /** 발 디딜 땅이 있고 남과 겹치지 않는 자리로 옮긴다. 못 찾으면 그대로 둔다. */
+    private void relocate(Player player) {
+        for (int attempt = 0; attempt < 60; attempt++) {
+            int x = 40 + random.nextInt(Terrain.W - 80);
+            boolean open = terrain.footing(x, 0) < Terrain.H - 6 && Math.abs(x - player.x) > 120;
+            for (Player p : players) open &= p == player || !p.playing || !p.alive || Math.abs(p.x - x) > 50;
+            if (!open) continue;
+            stand(player, x);
+            return;
+        }
+    }
+
     // ---------------------------------------------------------------- 한 판
+
+    /** 아직 고르는 사람이 있으면 한 번 알려 주고, 10초 안에 다시 누르면 그대로 시작한다. */
+    private void askStart(Player asker) {
+        if (phase != Phase.LOBBY) return;
+        asker.ready = true;
+        List<String> busy = new ArrayList<>();
+        for (Player p : players) {
+            if (!p.bot && p.connection != null && !p.ready) busy.add(p.name);
+        }
+        long now = System.currentTimeMillis();
+        if (!busy.isEmpty() && now - warnedAt > FORCE_MILLIS) {
+            warnedAt = now;
+            log("error", "아직 고르는 중: " + String.join(", ", busy) + ". 다시 누르면 그대로 시작");
+            broadcastRoom();
+            return;
+        }
+        warnedAt = 0;
+        startRound();
+    }
 
     private void startRound() {
         if (phase != Phase.LOBBY) return;
@@ -169,7 +249,7 @@ final class Arena {
             log("error", "두 명부터 시작할 수 있음. 벌레 아이콘으로 연습 상대를 부를 수 있음");
             return;
         }
-        terrain = new Terrain(round++ % Terrain.BRANCHES.length, random.nextInt(1 << 20));
+        terrain = new Terrain(++round % Terrain.BRANCHES.length, random.nextInt(1 << 20));
         Collections.shuffle(ready, random);
         double gap = (Terrain.W - 80.0) / ready.size();
         for (int i = 0; i < ready.size(); i++) {
@@ -181,6 +261,7 @@ final class Arena {
         }
         Collections.shuffle(players, random);
         active = null;
+        weather.reset();
         phase = Phase.AIMING;
         broadcast(terrainMessage());
         broadcast(Json.of("start").put("branch", terrain.branch));
@@ -190,6 +271,7 @@ final class Arena {
 
     private void nextTurn(long now) {
         List<Player> alive = survivors();
+        if (active != null) active.endTurn();
         if (alive.size() <= 1) {
             finish(alive.isEmpty() ? null : alive.get(0));
             return;
@@ -199,14 +281,34 @@ final class Arena {
             from = (from + 1) % players.size();
         } while (!players.get(from).playing || !players.get(from).alive);
         active = players.get(from);
-        active.fuel = Player.MAX_FUEL;
+        active.fuel = active.chassis.fuel;
         active.moving = 0;
         if (active.ammo.get(active.weapon) == 0) active.weapon = Weapon.MAIN;
-        wind = random.nextInt(11) - 5;
+        boolean changed = weather.nextTurn();
+        if (changed) broadcast(Json.of("weather").put("kind", weather.kind.name()));
+        beginAim(now);
+    }
+
+    /** 같은 사람이 한 번 더 쏠 때도 여기부터 다시 한다. */
+    private void beginAim(long now) {
         phase = Phase.AIMING;
         deadline = now + TURN_MILLIS;
-        if (active.bot) bot.think(active, players, terrain, wind, now);
+        if (active.bot) {
+            Item item = bot.pickItem(active);
+            if (item != null) apply(active, item);
+            bot.think(active, players, terrain, weather, now);
+        }
         broadcastRoom();
+    }
+
+    private void afterShot(long now) {
+        if (active != null && active.alive && active.rerun && survivors().size() > 1) {
+            active.rerun = false;
+            log("info", active.name + " Rerun, 한 번 더");
+            beginAim(now);
+        } else {
+            nextTurn(now);
+        }
     }
 
     private void fire(Player player, String rest) {
@@ -219,7 +321,7 @@ final class Arena {
         player.moving = 0;
         Json message = Json.of("shot").put("id", player.id).put("weapon", weapon.ordinal())
                 .put("x", player.pivotX()).put("y", player.pivotY());
-        Ballistics.Shot shot = new Ballistics(terrain, players).fire(player, wind);
+        Ballistics.Shot shot = new Ballistics(terrain, players, weather).fire(player);
         List<Json> shells = new ArrayList<>();
         for (Ballistics.Shell shell : shot.shells) {
             shells.add(new Json().put("born", shell.born).put("path", shell.path));
@@ -243,7 +345,7 @@ final class Arena {
 
     // ---------------------------------------------------------------- 시계
 
-    private void tick() {
+    void tick() {
         long now = System.currentTimeMillis();
         dropLostPlayers(now);
         for (Player p : players) {
@@ -259,7 +361,7 @@ final class Arena {
             log("warn", active.name + " 시간 초과");
             nextTurn(now);
         } else if (phase == Phase.RESOLVING && now > deadline) {
-            nextTurn(now);
+            afterShot(now);
         }
     }
 
@@ -272,7 +374,7 @@ final class Arena {
             boolean wall = terrain.solid(next, (int) p.y - 4) || terrain.solid(next + p.moving * 6, (int) p.y - 11);
             if (!wall && next != (int) p.x) {
                 p.x = next;
-                if (phase == Phase.AIMING) p.fuel--;
+                if (phase == Phase.AIMING) p.fuel = Math.max(0, p.fuel - weather.fuelCost());
             }
         }
         int floor = terrain.footing((int) p.x, (int) p.y - 4);
@@ -357,7 +459,7 @@ final class Arena {
         return players.stream().anyMatch(p -> name.equals(p.name));
     }
 
-    private static int number(String text, int fallback) {
+    static int number(String text, int fallback) {
         try {
             return Integer.parseInt(text.trim());
         } catch (NumberFormatException notANumber) {
@@ -378,7 +480,9 @@ final class Arena {
         List<Json> list = new ArrayList<>();
         for (Player p : players) list.add(p.describe());
         broadcast(Json.of("room").put("phase", phase.name()).put("active", active == null ? 0 : active.id)
-                .put("wind", wind).put("left", Math.max(0, deadline - System.currentTimeMillis()))
+                .put("wind", phase == Phase.LOBBY ? 0 : weather.wind)
+                .put("weather", phase == Phase.LOBBY ? "CLEAR" : weather.kind.name())
+                .put("eyeX", weather.eyeX).put("eyeY", weather.eyeY).put("left", Math.max(0, deadline - System.currentTimeMillis()))
                 .put("players", list));
     }
 

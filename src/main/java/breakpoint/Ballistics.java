@@ -9,7 +9,6 @@ final class Ballistics {
 
     static final double GRAVITY = 0.0488;
     static final double MAX_SPEED = 6.7;
-    static final double WIND = 0.0016;
     static final int MUZZLE = 15;
     private static final int MAX_TICKS = 900;
     private static final int BORE_DEPTH = 30;
@@ -47,10 +46,12 @@ final class Ballistics {
 
     private final Terrain terrain;
     private final Collection<Player> players;
+    private final Weather weather;
 
-    Ballistics(Terrain terrain, Collection<Player> players) {
+    Ballistics(Terrain terrain, Collection<Player> players, Weather weather) {
         this.terrain = terrain;
         this.players = players;
+        this.weather = weather;
     }
 
     static Shell launch(Player p, Weapon weapon, double angle, double power) {
@@ -60,14 +61,14 @@ final class Ballistics {
     }
 
     /** 실제 발사: 땅을 파고 피해를 준다. */
-    Shot fire(Player shooter, int wind) {
+    Shot fire(Player shooter) {
         Shot shot = new Shot();
         shot.shells.add(launch(shooter, shooter.weapon, shooter.angle, shooter.power));
         for (int tick = 1; tick < MAX_TICKS; tick++) {
             boolean flying = false;
             for (Shell shell : new ArrayList<>(shot.shells)) {
                 if (shell.done) continue;
-                step(shot, shell, shooter, wind, tick);
+                step(shot, shell, shooter, tick);
                 flying |= !shell.done;
                 shot.lastTick = tick;
             }
@@ -76,12 +77,11 @@ final class Ballistics {
         return shot;
     }
 
-    private void step(Shot shot, Shell shell, Player shooter, int wind, int tick) {
+    private void step(Shot shot, Shell shell, Player shooter, int tick) {
         if (shell.bore >= 0) {
             bore(shot, shell, shooter, tick);
         } else {
-            shell.vy += GRAVITY;
-            shell.vx += wind * WIND;
+            fly(shell, shooter, tick);
             if (shell.weapon == Weapon.FORK && !shell.split && shell.vy >= 0) fork(shot, shell, tick);
             if (advance(shell, shooter, tick)) {
                 if (shell.weapon == Weapon.DRILL && terrain.solid((int) shell.x, (int) shell.y)) shell.bore = BORE_DEPTH;
@@ -89,6 +89,11 @@ final class Ballistics {
             }
         }
         if ((tick - shell.born) % 2 == 0 || shell.done) shell.mark();
+    }
+
+    private void fly(Shell shell, Player shooter, int tick) {
+        shell.vy += GRAVITY;
+        if (!shooter.calm) weather.push(shell, shooter.chassis.drift, tick);
     }
 
     /** 한 틱을 잘게 나눠 움직인다. 무언가에 닿으면 true. */
@@ -135,16 +140,19 @@ final class Ballistics {
 
     private void explode(Shot shot, Shell shell, Player shooter, int tick) {
         shell.done = true;
-        int cx = (int) shell.x, cy = (int) shell.y, r = shell.weapon.radius;
+        int cx = (int) shell.x, cy = (int) shell.y, r = weather.radius(shell.weapon);
         List<Json> hits = new ArrayList<>(), falls = new ArrayList<>();
         for (Player p : players) {
             if (!p.playing || !p.alive) continue;
             double distance = Math.hypot(p.centerX() - cx, p.centerY() - cy), reach = r + 9;
             if (distance > reach) continue;
-            int damage = (int) Math.round(shell.weapon.damage * (1 - Math.max(0, distance - 7) / reach * .75));
+            int damage = (int) Math.round(shell.weapon.damage * shooter.chassis.force * (1 - Math.max(0, distance - 7) / reach * .75));
+            boolean blocked = p.shield;
+            if (blocked) damage = (int) Math.round(damage * Item.LEAK);
+            p.shield = false;
             damage = Math.min(damage, p.hp);
             hurt(p, shooter, damage);
-            hits.add(new Json().put("id", p.id).put("damage", damage).put("hp", p.hp));
+            hits.add(new Json().put("id", p.id).put("damage", damage).put("hp", p.hp).put("blocked", blocked));
         }
         terrain.carve(cx, cy, r);
         for (Player p : players) {
@@ -170,11 +178,10 @@ final class Ballistics {
     }
 
     /** 땅을 건드리지 않는 모의 발사. 봇이 조준할 때만 쓴다. */
-    double miss(Player shooter, Player target, double angle, double power, int wind) {
+    double miss(Player shooter, Player target, double angle, double power) {
         Shell shell = launch(shooter, Weapon.MAIN, angle, power);
         for (int tick = 1; tick < MAX_TICKS && !shell.done; tick++) {
-            shell.vy += GRAVITY;
-            shell.vx += wind * WIND;
+            fly(shell, shooter, tick);
             if (advance(shell, shooter, tick)) break;
         }
         return Math.hypot(target.centerX() - shell.x, target.centerY() - shell.y);

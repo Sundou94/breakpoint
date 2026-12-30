@@ -12,6 +12,7 @@ export class Particles {
     this.rings = [];
     this.lights = [];
     this.words = [];
+    this.vortex = null;
   }
 
   add(p) {
@@ -128,6 +129,7 @@ export class Particles {
     this.list = this.list.filter((p) => p.age < p.life && p.y < world.h + 40);
     for (const g of this.glyphs) {
       g.age++;
+      if (this.vortex && this.swirl(g)) continue;
       g.vy += 0.07;
       g.vx = g.vx * 0.995 + breeze * 0.6;
       if (world.isSolid(g.x, g.y + g.vy + 2)) {
@@ -150,6 +152,20 @@ export class Particles {
       w.y -= Math.max(0, 1.5 - w.age * 0.07);
     }
     this.words = this.words.filter((w) => w.age < w.life);
+  }
+
+  /** 태풍의 눈 가까이 있는 글자는 떨어지지 않고 빨려 돈다. */
+  swirl(g) {
+    const dx = this.vortex.x - g.x, dy = this.vortex.y - g.y, d = Math.hypot(dx, dy);
+    if (d > 125) return false;
+    const k = 0.05 * (1.3 - d / 125);
+    g.vx = g.vx * 0.965 + ((dx * 0.42 - dy) / (d || 1)) * k * 2.4;
+    g.vy = g.vy * 0.965 + ((dy * 0.42 + dx) / (d || 1)) * k * 2.4;
+    g.x += g.vx;
+    g.y += g.vy;
+    g.turn += 0.09;
+    if (d < 9) g.age += 14;
+    return true;
   }
 
   tumble(p, world) {

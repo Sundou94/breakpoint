@@ -38,29 +38,29 @@ final class WebServer {
 
     /** 편집기에서 열어 볼 수 있는 파일. 이 목록에 없는 것은 내보내지 않는다. */
     static final List<String> PROJECT = Arrays.asList(
-            JAVA + "Arena.java", JAVA + "Ballistics.java", JAVA + "Bot.java", JAVA + "Json.java",
-            JAVA + "Main.java", JAVA + "Player.java", JAVA + "Terrain.java", JAVA + "Weapon.java",
-            JAVA + "WebServer.java",
+            JAVA + "Arena.java", JAVA + "Ballistics.java", JAVA + "Bot.java", JAVA + "Chassis.java",
+            JAVA + "Item.java", JAVA + "Json.java", JAVA + "Main.java", JAVA + "Player.java", JAVA + "Rooms.java",
+            JAVA + "Terrain.java", JAVA + "Weapon.java", JAVA + "Weather.java", JAVA + "WebServer.java",
             WEB + "battle/field.js", WEB + "battle/particles.js", WEB + "battle/pixels.js",
-            WEB + "battle/tanks.js", WEB + "battle/world.js",
-            WEB + "ide/code.js", WEB + "ide/shell.js", WEB + "ide/ui.js",
+            WEB + "battle/tanks.js", WEB + "battle/weather.js", WEB + "battle/world.js",
+            WEB + "ide/code.js", WEB + "ide/dialogs.js", WEB + "ide/shell.js", WEB + "ide/ui.js",
             WEB + "game.js", WEB + "index.html", WEB + "main.js",
             "README.md", "pom.xml");
 
     private static final List<String> ASSETS = Arrays.asList(
             "index.html", "main.js", "game.js", "battle/field.js", "battle/particles.js", "battle/pixels.js",
-            "battle/tanks.js", "battle/world.js", "ide/code.js", "ide/shell.js", "ide/ui.js",
+            "battle/tanks.js", "battle/weather.js", "battle/world.js", "ide/code.js", "ide/dialogs.js", "ide/shell.js", "ide/ui.js",
             "fonts/jetbrains-mono.woff2", "fonts/inter.woff2");
 
     private final int port;
-    private final Arena arena;
+    private final Rooms rooms;
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final Semaphore slots = new Semaphore(MAX_CONNECTIONS);
     private ServerSocket socket;
 
-    WebServer(int port, Arena arena) {
+    WebServer(int port, Rooms rooms) {
         this.port = port;
-        this.arena = arena;
+        this.rooms = rooms;
     }
 
     void bind() throws IOException {
@@ -107,6 +107,10 @@ final class WebServer {
         String path = request[1].split("\\?")[0];
         if (path.equals("/ws")) {
             upgrade(client, in, out, headers);
+            return;
+        }
+        if (path.equals("/rooms")) {
+            respond(out, "200 OK", "application/json; charset=utf-8", rooms.listing().getBytes(StandardCharsets.UTF_8));
             return;
         }
         byte[] body = path.startsWith("/source/") ? source(path.substring(8)) : asset(path.substring(1));
@@ -178,7 +182,9 @@ final class WebServer {
             connection.listen(new DataInputStream(in));
         } finally {
             connection.close();
-            arena.submit(() -> arena.leave(connection));
+            rooms.submit(() -> {
+                if (connection.arena != null) connection.arena.leave(connection);
+            });
         }
     }
 
@@ -198,6 +204,7 @@ final class WebServer {
         private final OutputStream out;
         private final BlockingQueue<byte[]> outbox = new ArrayBlockingQueue<>(512);
         Player player;
+        Arena arena;
 
         Connection(Socket client, OutputStream out) {
             this.client = client;
@@ -267,11 +274,11 @@ final class WebServer {
         private void receive(String text) {
             String[] part = text.split(" ", 2);
             String rest = part.length > 1 ? part[1] : "";
-            arena.submit(() -> {
+            rooms.submit(() -> {
                 if (part[0].equals("hello") && player == null) {
                     String[] hello = rest.split(" ", 3);
                     if (hello.length == 3 && hello[0].length() >= 8) {
-                        arena.join(this, hello[0], hello[1].charAt(0) - 48, hello[2]);
+                        rooms.join(this, hello[0], Arena.number(hello[1], 0), hello[2]);
                     }
                 } else if (player != null && player.connection == this) {
                     arena.command(player, part[0], rest);
