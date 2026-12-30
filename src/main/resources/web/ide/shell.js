@@ -144,7 +144,7 @@ export class Shell {
       this.quietButtons(right);
       return;
     }
-    ui.iconButton('bug', right, 6, 28, { tip: 'Debug: 연습 상대 수 바꾸기', color: C.green, onClick: () => game.send('pool') });
+    ui.iconButton('bug', right, 6, 28, { tip: 'Debug: 연습 상대 부르기 (1, 3, 없음)', color: C.green, onClick: () => game.send('pool') });
     right -= 32;
     ui.iconButton('run', right, 6, 28, { tip: 'Run (Space): 누르는 동안 힘을 모아 발사', color: C.green, disabled: !game.free, onDown: () => this.actions.charge(true) });
     right = this.weapons(right, w >= 1180);

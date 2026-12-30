@@ -23,8 +23,8 @@ final class SessionService {
     static final int SHIFT_MILLIS = 14_000;
     static final int CREDIT_MILLIS = 8_000;
     static final int HOP_MILLIS = 3_000;
-    /** 사람이 이보다 적으면 워커로 채운다. */
-    static final int[] POOL = {4, 6, 0};
+    /** 워커 수. 처음에는 없고, 부를 때마다 다음 값으로 넘어간다. */
+    static final int[] POOL = {0, 1, 3};
 
     private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor();
     private final Random random = new Random();
@@ -216,8 +216,9 @@ final class SessionService {
         flush(now);
     }
 
-    /** 아무도 없으면 멈춰 둔다. */
+    /** 아무도 없으면 멈춰 두고, 불러 둔 워커도 돌려보낸다. */
     private void rest() {
+        pool = 0;
         members.removeIf(p -> p.worker != null);
         for (Member p : members) p.playing = p.alive = false;
         resolver.traces.clear();
@@ -225,12 +226,8 @@ final class SessionService {
     }
 
     private void fillPool() {
-        int people = 0, workers = 0;
-        for (Member p : members) {
-            if (p.worker != null) workers++;
-            else if (p.connection != null) people++;
-        }
-        int wanted = Math.max(0, POOL[pool] - people);
+        long workers = members.stream().filter(p -> p.worker != null).count();
+        int wanted = POOL[pool];
         if (workers < wanted) {
             Member member = new Member(nextId++, "");
             member.worker = new Worker();

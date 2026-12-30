@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/** 사람이 모자랄 때 대신 움직이는 워커. 일부러 조금 틀리게 고른다. */
+/** 불렀을 때만 들어와 대신 움직이는 워커. 일부러 조금 틀리게 고른다. */
 final class Worker {
 
     private final Random random = new Random();
