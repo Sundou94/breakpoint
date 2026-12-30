@@ -1,6 +1,5 @@
-import { CHASSIS, drawTank } from '../battle/tanks.js';
-import { Pixels } from '../battle/pixels.js';
-import { ITEMS } from '../game.js';
+import { CHASSIS, drawTank } from '../canvas/marks.js';
+import { ITEMS } from '../client.js';
 import { C, FONT } from './ui.js';
 
 /** 방을 고르는 창(Attach to Session)과 탱크, 아이템을 고르는 창(Run/Debug Configurations). */
@@ -17,7 +16,6 @@ export class Dialogs {
     this.chosen = false;
     this.chassis = Math.floor(Math.random() * 4);
     this.items = [0, 1];
-    this.stage = new Pixels(66, 50);
     this.refresh();
     setInterval(() => { if (!game.joined) this.refresh(); }, 1500);
     game.on('welcome', () => {
@@ -117,24 +115,22 @@ export class Dialogs {
       const ry = y + 74 + i * 52, on = this.chassis === i;
       if (on) ui.rect(x + 10, ry, side - 20, 48, C.select, 5);
       else if (ui.over(x + 10, ry, side - 20, 48)) ui.rect(x + 10, ry, side - 20, 48, '#323438', 5);
-      this.portrait(i, x + 10, ry - 6, 1, on, now);
-      ui.text(c.name, x + 78, ry + 24, C.text, on ? FONT.bold : FONT.ui);
+      drawTank(ui.ctx, x + 34, ry + 30, { chassis: i, facing: 1, angle: 42, walk: 0, moving: false, color: on ? '#e3e5ea' : C.soft });
+      ui.text(c.name, x + 58, ry + 24, C.text, on ? FONT.bold : FONT.ui);
       ui.hit(x + 10, ry, side - 20, 48, { cursor: 'pointer', onClick: () => { this.chassis = i; this.send('draft'); } });
     });
     ui.rect(x + side, y + 40, 1, dh - 40, C.line);
 
     const left = x + side + 24, right = x + dw - 24, tank = CHASSIS[this.chassis];
-    ui.rect(left, y + 60, 216, 150, C.editor, 6);
-    ui.clip(left, y + 60, 216, 150, () => this.portrait(this.chassis, left + 9, y + 60, 3, true, now));
-    const form = left + 240;
+    const form = left;
     ui.text(tank.name, form, y + 72, C.text, FONT.title);
     ui.text(tank.note, form, y + 94, C.soft, FONT.small);
     [['체력', tank.hp, 130], ['연료', tank.fuel, 160], ['화력', tank.force, 120], ['바람 영향', tank.drift, 100]].forEach(([name, value, max], i) => {
-      const ry = y + 122 + i * 23, bar = right - form - 116;
+      const ry = y + 122 + i * 23, bar = Math.min(260, right - form - 130);
       ui.text(name, form, ry, C.soft);
       ui.rect(form + 72, ry - 3, bar, 6, C.editor, 3);
-      ui.rect(form + 72, ry - 3, (bar * value) / max, 6, C.accent, 3);
-      ui.text(value, right - ui.measure(value), ry);
+      ui.rect(form + 72, ry - 3, (bar * value) / max, 6, '#6f737a', 3);
+      ui.text(value, form + bar + 88, ry);
     });
 
     ui.text('Before launch', left, y + 238, C.text, FONT.bold);
@@ -147,7 +143,7 @@ export class Dialogs {
       ui.rect(cx + 12, cy + 16, 16, 16, on ? C.accent : C.panel, 3);
       if (on) ui.icon('check', cx + 12, cy + 16, '#ffffff');
       else ui.frame(cx + 12, cy + 16, 16, 16, '#6f737a', 3);
-      ui.icon(item.icon, cx + 38, cy + 16, on ? C.orange : C.soft);
+      ui.icon(item.icon, cx + 38, cy + 16, C.soft);
       ui.text(item.name, cx + 64, cy + 16, C.text, FONT.ui, cw - 70);
       ui.text(item.note, cx + 64, cy + 34, on ? '#b4b8bf' : C.faint, FONT.small, cw - 70);
       ui.hit(cx, cy, cw, 48, { cursor: 'pointer', onClick: () => this.toggleItem(i) });
@@ -157,18 +153,5 @@ export class Dialogs {
     ui.text(`session-${game.room}: 나 말고 ${people.length - 1}명, 준비 ${ready}명`, left, y + dh - 29, C.faint, FONT.small);
     ui.button('Run', right - 76, y + dh - 43, { primary: true, w: 76, tip: '준비하고 판 시작', onClick: () => this.start() });
     ui.button('Apply', right - 162, y + dh - 43, { w: 76, tip: '준비만 하고 기다리기 (Enter)', onClick: () => this.apply() });
-  }
-
-  portrait(chassis, x, y, scale, live, now) {
-    const { ui, stage } = this;
-    stage.clear();
-    drawTank(stage, { x: 32, y: 42 }, {
-      chassis, facing: 1, tilt: 0, angle: live ? 42 + Math.sin(now * 0.002) * 14 : 38, walk: live ? now * 0.012 : 0, moving: live, time: now, active: live,
-    });
-    if (scale > 1) for (let i = 0; i < 66; i++) stage.set(i, 42, 0.42, 0);
-    stage.present(0, 0);
-    ui.ctx.imageSmoothingEnabled = false;
-    ui.ctx.drawImage(stage.canvas, x, y, 66 * scale, 50 * scale);
-    ui.ctx.imageSmoothingEnabled = true;
   }
 }

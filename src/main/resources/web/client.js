@@ -9,7 +9,7 @@ export const WEAPONS = [
   { name: 'GarbageCollector', kind: 'JAR', note: '땅을 뚫고 들어가 터짐' },
 ];
 
-/** 순서와 이름은 서버의 Item과 같다. */
+/** 순서와 이름은 서버의 Task와 같다. */
 export const ITEMS = [
   { name: 'Rerun', icon: 'rerun', note: '이번 차례에 한 번 더 발사' },
   { name: 'HotSwap', icon: 'wrench', note: '체력 35 회복' },
@@ -28,13 +28,13 @@ export const WEATHER = {
   TYPHOON: ['typhoon', '태풍', '소용돌이가 포탄을 끌어당김'],
 };
 
-/** 서버의 Weather.push와 같은 식. Profiler의 예상 길에만 쓴다. */
+/** 서버의 Environment.push와 같은 식. Profiler의 예상 길에만 쓴다. */
 export function push(shell, game, drift, tick) {
-  shell.vx += game.wind * 0.0016 * drift;
+  shell.vx += game.wind * 0.0012 * drift;
   if (game.weather !== 'TYPHOON' || tick > 420) return;
   const dx = game.eye.x - shell.x, dy = game.eye.y - shell.y, d = Math.hypot(dx, dy);
-  if (d > 130 || d < 1) return;
-  const pull = (0.046 * (1 - d / 130) * drift) / d;
+  if (d > 80 || d < 1) return;
+  const pull = (0.046 * (1 - d / 80) * drift) / d;
   shell.vx += (dx * 0.55 - dy) * pull;
   shell.vy += (dy * 0.55 + dx) * pull;
 }
@@ -172,7 +172,7 @@ export class Game {
         this.shot = { ...message, start: performance.now(), tick: 0, next: 0, endedAt: 0 };
         // 다음 차례 소식이 올 때까지는 누구의 차례도 아니다.
         this.phase = 'RESOLVING';
-        this.log('info', `${this.nameOf(message.id)} ▸ ${WEAPONS[message.weapon].name}.run()`);
+        this.log('info', `${this.nameOf(message.id)} ${WEAPONS[message.weapon].name}.run()`);
         this.emit('fire', this.shot);
         break;
       case 'full':
@@ -189,7 +189,7 @@ export class Game {
         break;
       case 'result':
         this.result = message;
-        this.log(message.winner ? 'info' : 'warn', message.winner ? `${message.name} 승리` : '무승부');
+        this.log(message.winner ? 'info' : 'warn', message.winner ? `finished, winner=${message.name}` : 'finished, no winner');
         this.emit('result', message);
         break;
       case 'chat':
@@ -253,15 +253,14 @@ export class Game {
       p.hp = hit.hp;
       p.alive = hit.hp > 0;
       p.shield = false;
-      const self = (shot.id === hit.id ? ' (자기 포탄)' : '') + (hit.blocked ? ' (Firewall)' : '');
+      const self = (shot.id === hit.id ? ' (self)' : '') + (hit.blocked ? ' (Firewall)' : '');
       this.log(p.alive ? 'info' : 'error', p.alive ? `${p.name} -${hit.damage}, hp=${hit.hp}${self}` : `${p.name} -${hit.damage}, terminated${self}`);
     }
     for (const fall of event.falls) {
       const p = this.players.find((each) => each.id === fall.id);
       if (!p) continue;
       p.y = fall.y;
-      p.tilt = fall.tilt;
-      if (fall.hp <= 0 && p.alive) this.log('error', `${p.name} 화면 밖으로 떨어짐`);
+      if (fall.hp <= 0 && p.alive) this.log('error', `${p.name} out of range`);
       p.hp = fall.hp;
       p.alive = fall.hp > 0;
     }

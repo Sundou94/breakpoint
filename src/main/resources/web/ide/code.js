@@ -13,7 +13,7 @@ const KEYWORDS = new Set(('abstract assert async await boolean break byte case c
 const LEXER = /(\/\*\*[\s\S]*?\*\/)|(\/\*[\s\S]*?\*\/|\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(@\w+)|(\b(?:0x[\da-fA-F_]+|\d[\d_]*(?:\.\d+)?[fLdl]?)\b)|([A-Za-z_$][\w$]*)|(\s+|[^\sA-Za-z_$\d"'`@/]+|[\s\S])/g;
 const MARKUP = /(<!--[\s\S]*?-->)|("(?:[^"\n])*")|(<\/?[\w:.-]+|\/?>)|([^<>"]+|[\s\S])/g;
 
-function tokenize(name, text) {
+export function tokenize(name, text) {
   const out = [];
   if (/\.(xml|html)$/.test(name)) {
     for (const m of text.matchAll(MARKUP)) out.push([m[0], m[1] ? CODE.comment : m[2] ? CODE.string : m[3] ? CODE.tag : CODE.text]);
@@ -41,7 +41,7 @@ function tokenize(name, text) {
 }
 
 /** 줄마다 [글, 색] 묶음의 배열. */
-function toLines(tokens) {
+export function toLines(tokens) {
   const lines = [[]];
   for (const [text, color] of tokens) {
     text.split('\n').forEach((part, i) => {

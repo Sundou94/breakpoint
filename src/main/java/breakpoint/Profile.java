@@ -1,7 +1,7 @@
 package breakpoint;
 
-/** 탱크 네 종류. 겉모습은 화면이, 성능은 여기서 정한다. */
-enum Chassis {
+/** 실행 구성 네 종류. 겉모습은 화면이, 성능은 여기서 정한다. */
+enum Profile {
 
     BEETLE(100, 160, 1.0, 1.0),
     CRAWLER(130, 80, 1.0, 1.0),
@@ -12,10 +12,10 @@ enum Chassis {
     final int fuel;
     /** 주는 피해에 곱한다. */
     final double force;
-    /** 내 포탄이 바람에 밀리는 정도. */
+    /** 외부 요인에 밀리는 정도. */
     final double drift;
 
-    Chassis(int hp, int fuel, double force, double drift) {
+    Profile(int hp, int fuel, double force, double drift) {
         this.hp = hp;
         this.fuel = fuel;
         this.force = force;

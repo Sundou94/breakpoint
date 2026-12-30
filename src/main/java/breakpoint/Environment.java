@@ -2,13 +2,13 @@ package breakpoint;
 
 import java.util.Random;
 
-/** 날씨. 바람과 소용돌이를 서버가 정하므로 포탄은 누구 화면에서나 똑같이 휜다. */
-final class Weather {
+/** 실행 환경. 외부 요인을 서버가 정하므로 결과는 누구 화면에서나 똑같다. */
+final class Environment {
 
     enum Kind { CLEAR, GALE, RAIN, SNOW, FOG, TYPHOON }
 
-    static final double WIND = 0.0016;
-    static final double EYE_REACH = 130;
+    static final double WIND = 0.0012;
+    static final double EYE_REACH = 80;
     private static final double EYE_PULL = 0.046;
     private static final int EYE_TICKS = 420;
 
@@ -22,7 +22,7 @@ final class Weather {
     double eyeX, eyeY;
 
     /** script가 비어 있지 않으면 그 순서대로만 바뀐다. 시험하거나 날씨를 고정할 때 쓴다. */
-    Weather(Random random, String script) {
+    Environment(Random random, String script) {
         this.random = random;
         String[] names = script.isEmpty() ? new String[0] : script.toUpperCase().split(",");
         this.script = new Kind[names.length];
@@ -46,8 +46,8 @@ final class Weather {
         int side = random.nextBoolean() ? 1 : -1;
         if (kind == Kind.TYPHOON) {
             wind = side * (7 + random.nextInt(4));
-            eyeX = 180 + random.nextInt(Terrain.W - 360);
-            eyeY = 72 + random.nextInt(36);
+            eyeX = 100 + random.nextInt(Document.W - 200);
+            eyeY = 24 + random.nextInt(40);
         } else if (kind == Kind.GALE) {
             wind = side * (6 + random.nextInt(3));
         } else {
@@ -65,15 +65,15 @@ final class Weather {
         return next;
     }
 
-    /** 포탄 하나를 한 틱만큼 민다. */
-    void push(Ballistics.Shell shell, double drift, int tick) {
-        shell.vx += wind * WIND * drift;
+    /** 값 하나를 한 틱만큼 옮긴다. */
+    void push(PathResolver.Trace trace, double drift, int tick) {
+        trace.vx += wind * WIND * drift;
         if (kind != Kind.TYPHOON || tick > EYE_TICKS) return;
-        double dx = eyeX - shell.x, dy = eyeY - shell.y, distance = Math.hypot(dx, dy);
+        double dx = eyeX - trace.x, dy = eyeY - trace.y, distance = Math.hypot(dx, dy);
         if (distance > EYE_REACH || distance < 1) return;
         double pull = EYE_PULL * (1 - distance / EYE_REACH) * drift / distance;
-        shell.vx += (dx * .55 - dy) * pull;
-        shell.vy += (dy * .55 + dx) * pull;
+        trace.vx += (dx * .55 - dy) * pull;
+        trace.vy += (dy * .55 + dx) * pull;
     }
 
     /** 비가 오면 땅이 질어 연료가 두 배로 든다. */
@@ -82,7 +82,7 @@ final class Weather {
     }
 
     /** 쌓인 눈은 폭발을 조금 삼킨다. */
-    int radius(Weapon weapon) {
-        return kind == Kind.SNOW ? weapon.radius * 4 / 5 : weapon.radius;
+    int radius(Runner runner) {
+        return kind == Kind.SNOW ? runner.radius * 4 / 5 : runner.radius;
     }
 }

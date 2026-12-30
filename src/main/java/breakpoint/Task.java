@@ -1,7 +1,7 @@
 package breakpoint;
 
-/** 한 판에 두 개를 골라 들고 간다. 하나에 한 번, 자기 차례에 쏘기 전에 쓴다. */
-enum Item {
+/** 두 개를 골라 들고 간다. 하나에 한 번, 자기 순서에 쓴다. */
+enum Task {
 
     RERUN("Rerun"),
     HOTSWAP("HotSwap"),
@@ -17,7 +17,7 @@ enum Item {
 
     final String title;
 
-    Item(String title) {
+    Task(String title) {
         this.title = title;
     }
 }

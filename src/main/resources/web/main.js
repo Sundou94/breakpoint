@@ -1,5 +1,5 @@
-import { Field } from './battle/field.js';
-import { Game } from './game.js';
+import { Field } from './canvas/surface.js';
+import { Game } from './client.js';
 import { SourceTree } from './ide/code.js';
 import { Shell } from './ide/shell.js';
 import { TextField, UI } from './ide/ui.js';
@@ -13,7 +13,7 @@ const ctx = canvas.getContext('2d');
 const ui = new UI(ctx);
 const game = new Game();
 const source = new SourceTree();
-const field = new Field(game, source);
+const field = new Field(game);
 const input = new TextField(document.getElementById('line'));
 const held = new Set();
 let chargeStart = 0, moving = 0, angleAt = 0, sentAim = '', sentAt = 0, down = null;
@@ -189,7 +189,6 @@ function frame() {
   ui.mouse.still = (ui.mouse.still || 0) + 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   shell.draw(w, h, now, dpr);
-  document.title = game.myTurn && !shell.hidden ? '● breakpoint – Arena.java' : 'breakpoint – Arena.java';
   requestAnimationFrame(frame);
 }
 

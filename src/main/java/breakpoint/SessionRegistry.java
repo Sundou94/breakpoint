@@ -9,13 +9,13 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /** 열린 방 목록. 모든 방이 스레드 하나를 나눠 쓰므로 잠금이 필요 없다. */
-final class Rooms {
+final class SessionRegistry {
 
     static final int MAX_ROOMS = 20;
     static final int TICK_MILLIS = 33;
 
     private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor();
-    private final Map<Integer, Arena> arenas = new TreeMap<>();
+    private final Map<Integer, SessionService> sessions = new TreeMap<>();
     private volatile String listing = "{\"rooms\":[]}";
 
     void start() {
@@ -41,18 +41,18 @@ final class Rooms {
         int id = wanted;
         if (id <= 0 || id > 9999) {
             id = 1;
-            while (arenas.containsKey(id)) id++;
+            while (sessions.containsKey(id)) id++;
         }
-        Arena arena = arenas.get(id);
-        if (arena == null) {
-            if (arenas.size() >= MAX_ROOMS) {
+        SessionService session = sessions.get(id);
+        if (session == null) {
+            if (sessions.size() >= MAX_ROOMS) {
                 connection.send(Json.of("full").put("text", "방이 가득 참. 열린 방에 들어가야 함"));
                 return;
             }
-            arena = new Arena(id);
-            arenas.put(id, arena);
+            session = new SessionService(id);
+            sessions.put(id, session);
         }
-        arena.join(connection, token, name);
+        session.join(connection, token, name);
         publish();
     }
 
@@ -61,16 +61,16 @@ final class Rooms {
     }
 
     private void tick() {
-        for (Arena arena : new ArrayList<>(arenas.values())) {
-            arena.tick();
-            if (arena.isEmpty()) arenas.remove(arena.id);
+        for (SessionService session : new ArrayList<>(sessions.values())) {
+            session.tick();
+            if (session.isEmpty()) sessions.remove(session.id);
         }
         publish();
     }
 
     private void publish() {
         List<Json> open = new ArrayList<>();
-        for (Arena arena : arenas.values()) open.add(arena.summary());
+        for (SessionService session : sessions.values()) open.add(session.summary());
         listing = new Json().put("rooms", open).toString();
     }
 }
