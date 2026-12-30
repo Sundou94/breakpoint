@@ -1,0 +1,4 @@
+*.jar binary
+*.woff2 binary
+*.bat -text
+*.sh text eol=lf

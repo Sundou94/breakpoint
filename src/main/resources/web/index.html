@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>breakpoint – Arena.java</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23db5c5c'/%3E%3Ccircle cx='8' cy='8' r='3.4' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <style>
+    @font-face { font-family: "JetBrains Mono"; src: url("/fonts/jetbrains-mono.woff2") format("woff2"); }
+    @font-face { font-family: "Inter"; font-weight: 100 900; src: url("/fonts/inter.woff2") format("woff2"); }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2d30; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    /* 글자는 캔버스가 그린다. 이 칸은 한글 조합을 받기 위해 투명하게 둔다. */
+    #line { position: fixed; opacity: 0; border: 0; padding: 0; pointer-events: none; font: 13px sans-serif; }
+    /* 캔버스는 글꼴을 스스로 부르지 않으므로 보이지 않는 글자로 먼저 부른다. */
+    .warm { position: fixed; left: -99px; top: 0; font: 13px "JetBrains Mono"; }
+    .warm b { font: 600 13px Inter; }
+  </style>
+</head>
+<body>
+  <canvas id="ide" aria-label="breakpoint"></canvas>
+  <input id="line" autocomplete="off" spellcheck="false" aria-label="입력">
+  <span class="warm" aria-hidden="true">a<b>a</b></span>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
