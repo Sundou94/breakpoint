@@ -45,7 +45,7 @@ function toss() {
 /** 숨기거나 구성을 고치거나 다른 탭을 보는 동안에는 자리를 비운 것으로 알린다. */
 function report() {
   const now = shell.hidden || shell.dialogs.open || document.hidden === true;
-  if (now === away || !game.online) return;
+  if (now === away || !game.online || !game.room) return;
   away = now;
   game.send(`away ${Number(away)}`);
 }
@@ -73,7 +73,7 @@ const holds = (...codes) => Number(codes.some((code) => held.has(code)));
 function control() {
   const ok = steering();
   const want = ok ? `${holds('ArrowRight', 'KeyD') - holds('ArrowLeft', 'KeyA')} ${holds('ArrowDown', 'KeyS') - holds('ArrowUp', 'KeyW')}` : '0 0';
-  if (want !== sentMove) {
+  if (game.room && want !== sentMove) {
     sentMove = want;
     game.send(`move ${want}`);
   }
@@ -96,7 +96,7 @@ addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || !game.room) return;
   if (e.code === 'Enter') {
     e.preventDefault();
     shell.openTerminal();
@@ -197,5 +197,5 @@ game.on('welcome', () => { away = false; sentAim = ''; sentMove = '0 0'; pressed
 game.on('place', (e) => { if (e.id === game.me) { sentAim = ''; sentMove = ''; } });
 
 source.load(() => {});
-game.join(localStorage.getItem('breakpoint.name') || '', shell.dialogs.setup);
+game.connect(localStorage.getItem('breakpoint.name') || '', shell.dialogs.setup);
 Promise.race([document.fonts.ready, new Promise((ok) => setTimeout(ok, 1500))]).then(() => requestAnimationFrame(frame));

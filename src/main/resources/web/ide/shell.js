@@ -1,6 +1,7 @@
 import { ITEMS, WEAPONS, WEATHER } from '../client.js';
 import { Dialogs } from './dialogs.js';
 import { C, FONT } from './ui.js';
+import { Welcome } from './welcome.js';
 
 /**
  * IDE 껍데기. 게임 기능은 모두 원래 IDE에 있을 법한 자리에 넣는다.
@@ -8,7 +9,8 @@ import { C, FONT } from './ui.js';
  *   실행 전 작업(Before launch) = 아이템, 환경 변수 = 날씨, 빌드 진행 막대 = 라운드, 검사 결과 = 내 황금똥과 킬뎃, 터미널 = 채팅
  */
 
-const ARENA = 'src/main/java/breakpoint/SessionService.java';
+/** 방에 들어가기 전에 숨기면 보이는 파일. 들어간 뒤에는 지도의 파일이 전장이다. */
+const HOME = 'src/main/java/breakpoint/SessionService.java';
 const TITLE = 40, STRIPE = 40, TABS = 38, STATUS = 28, ROW = 24;
 const TOOLS = [
   { id: 'run', icon: 'run', label: 'Run' },
@@ -30,8 +32,9 @@ const LEVEL = { info: ['INFO ', C.green], warn: ['WARN ', C.yellow], error: ['ER
 export class Shell {
   constructor(ui, game, field, source, input, actions) {
     Object.assign(this, { ui, game, field, source, input, actions });
-    this.tabs = [ARENA];
-    this.tab = ARENA;
+    this.arena = HOME;
+    this.tabs = [HOME];
+    this.tab = HOME;
     this.tool = 'debug';
     this.treeOpen = true;
     this.folded = new Set(['src/main/resources/web']);
@@ -42,6 +45,17 @@ export class Shell {
     this.unread = 0;
     this.history = [];
     this.dialogs = new Dialogs(ui, game, input);
+    this.welcome = new Welcome(ui, game, input, this.dialogs);
+    game.on('terrain', (m) => this.settle(m.file));
+    game.on('leave', () => {
+      this.settle(HOME);
+      this.popup = null;
+      this.history = [];
+      this.unread = 0;
+      this.actions.release();
+      this.dialogs.close();
+      this.input.close();
+    });
     game.on('weather', (m) => {
       const [title, name, note] = WEATHER[m.weather];
       this.history = [...this.history.slice(-14), { title: `WEATHER=${title}`, body: `${name}. ${note}`, icon: 'wind', color: C.soft }];
@@ -57,19 +71,30 @@ export class Shell {
     return !this.playing;
   }
 
+  /** 전장이 되는 탭을 바꾼다. 열어 둔 다른 파일은 그대로 둔다. */
+  settle(file) {
+    if (file === this.arena) return;
+    const here = this.tab === this.arena;
+    this.tabs = [file, ...this.tabs.filter((path) => path !== this.arena && path !== file)];
+    this.arena = file;
+    if (here || !this.tabs.includes(this.tab)) this.tab = file;
+  }
+
   toggleGame() {
     this.playing = !this.playing;
     this.popup = null;
     this.actions.release();
     if (this.hidden) {
+      this.welcome.take();
       this.dialogs.close();
       this.input.close();
-      this.scroll.set(ARENA, this.field.topRow() * 22);
-    } else this.tab = ARENA;
+      this.welcome.making = false;
+      this.scroll.set(this.arena, this.field.topRow() * 22);
+    } else this.tab = this.arena;
   }
 
   get inArena() {
-    return this.tab === ARENA && this.playing;
+    return this.tab === this.arena && this.playing && Boolean(this.game.room);
   }
 
   openFile(path) {
@@ -105,6 +130,12 @@ export class Shell {
     const { ui } = this;
     ui.begin();
     ui.rect(0, 0, w, h, C.panel);
+    if (!this.hidden && !this.game.room) {
+      this.welcome.draw(w, h, now);
+      if (this.dialogs.open) this.dialogs.draw(w, h, now);
+      this.tooltip(w, h);
+      return;
+    }
     const roomy = w >= 1560, treeW = this.treeOpen && w >= 1180 ? (roomy ? 248 : 208) : 0, rightW = this.right && w > 700 ? (roomy ? 260 : 230) : 0;
     const toolH = this.tool ? Math.min(214, h * 0.32) : 0, high = h - TITLE - STATUS - toolH;
     const editor = { x: STRIPE + treeW, y: TITLE, w: w - STRIPE * 2 - treeW - rightW, h: high };
@@ -123,6 +154,7 @@ export class Shell {
     this.statusBar(w, h, now);
     if (this.inArena) this.balloon(editor, now);
     if (this.popup === 'config') this.configPopup(w);
+    if (this.popup === 'project') this.projectPopup();
     if (!this.hidden && this.dialogs.open) this.dialogs.draw(w, h, now);
     this.tooltip(w, h);
   }
@@ -134,8 +166,10 @@ export class Shell {
     ui.iconButton('menu', 6, 6, 28, { tip: 'Project (프로젝트 창 접기)', onClick: () => { this.treeOpen = !this.treeOpen; } });
     ui.rect(46, 10, 20, 20, '#4e6a8f', 5);
     ui.text('B', 52, 20, '#dfe1e5', FONT.small);
-    let x = 74 + ui.text('breakpoint', 74, 20, C.text, FONT.bold) + 4;
+    const title = this.hidden ? 'breakpoint' : game.room.title;
+    let x = 74 + ui.text(title, 74, 20, C.text, FONT.bold, 170) + 4;
     ui.icon('down', x, 12, C.soft);
+    if (!this.hidden) ui.hit(42, 6, x - 26, 28, { cursor: 'pointer', tip: '방 나가기', onClick: () => { this.popup = this.popup === 'project' ? null : 'project'; } });
     x += 28;
     ui.icon('branch', x, 12, C.soft);
     x += 21 + ui.text(game.world ? game.world.branch : 'main', x + 21, 20, C.text) + 4;
@@ -205,6 +239,20 @@ export class Shell {
     });
     if (me.items.length) ui.rect(right - 5, 13, 1, 14, C.edge);
     return right - 10;
+  }
+
+  /** 프로젝트 이름을 누르면 나오는 목록. 방에서 나가는 곳이다. */
+  projectPopup() {
+    const { ui, game } = this, x = 44, y = TITLE + 2, w = 280, map = game.templates[game.room.template];
+    ui.hit(0, 0, 9999, 9999, { solid: true, onClick: () => { this.popup = null; } });
+    ui.shadow(x, y, w, 100);
+    ui.text(game.room.title, x + 16, y + 20, C.text, FONT.bold, w - 32);
+    ui.text(`~/projects/${map?.title || ''}`, x + 16, y + 39, C.faint, FONT.small, w - 32);
+    ui.rect(x + 10, y + 56, w - 20, 1, C.edge);
+    if (ui.over(x + 6, y + 62, w - 12, 30)) ui.rect(x + 6, y + 62, w - 12, 30, C.select, 5);
+    ui.text('Close Project', x + 16, y + 77);
+    ui.text('방 나가기', x + w - 20 - ui.measure('방 나가기', FONT.small), y + 77, C.faint, FONT.small);
+    ui.hit(x + 6, y + 62, w - 12, 30, { cursor: 'pointer', onClick: () => game.leave() });
   }
 
   configPopup(w) {
@@ -284,7 +332,8 @@ export class Shell {
     ui.rect(x, y, w, 1, C.line);
     ui.text(this.hidden ? 'Structure' : 'Keymap', x + 14, y + 19, C.text, FONT.bold);
     ui.clip(x, y, w, KEYS_H, () => {
-      if (this.hidden) {
+      if (this.hidden && !this.arena.endsWith('.java')) ui.text('Nothing to show', x + 16, y + 44, C.faint);
+      else if (this.hidden) {
         MEMBERS.forEach((name, i) => {
           const mid = y + 44 + i * 20;
           ui.rect(x + 16, mid - 6, 13, 13, '#3d3350', 7);
@@ -323,6 +372,8 @@ export class Shell {
       }
       for (const p of groups.get(web) || []) rows.push(file(p, 2));
     }
+    const more = 'src/main/resources';
+    if (folder(more, more, 1, C.purple)) for (const p of groups.get(more) || []) rows.push(file(p, 2));
     for (const p of groups.get('') || []) rows.push(file(p, 1));
     rows.push({ name: 'External Libraries', depth: 0, icon: 'library', note: '< 11 > JDK' });
     return rows;
@@ -346,7 +397,7 @@ export class Shell {
         ui.text(name, x + 36, area.y + 19, picked ? C.text : C.soft);
         if (picked) ui.rect(x, area.y + TABS - 3, width, 3, C.accent);
         ui.hit(x, area.y, width, TABS, { cursor: 'pointer', onClick: () => { this.tab = path; } });
-        if (path !== ARENA) ui.iconButton('close', x + width - 26, area.y + 9, 20, { onClick: () => this.closeFile(path) });
+        if (path !== this.arena) ui.iconButton('close', x + width - 26, area.y + 9, 20, { onClick: () => this.closeFile(path) });
         x += width;
       }
     });

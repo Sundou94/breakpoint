@@ -11,6 +11,15 @@ const KEYWORDS = new Set(('abstract assert async await boolean break byte case c
   + 'volatile while').split(' '));
 
 const LEXER = /(\/\*\*[\s\S]*?\*\/)|(\/\*[\s\S]*?\*\/|\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(@\w+)|(\b(?:0x[\da-fA-F_]+|\d[\d_]*(?:\.\d+)?[fLdl]?)\b)|([A-Za-z_$][\w$]*)|(\s+|[^\sA-Za-z_$\d"'`@/]+|[\s\S])/g;
+/** 언어마다 [정규식, 묶음 순서대로의 색]. */
+const OTHERS = {
+  sql: [/(--(?: ?\S+)*|\/\*[\s\S]*?\*\/)|('(?:[^'\n])*')|(\$\{\w+\})|\b(\d+)\b|\b([A-Z][A-Z_]+)(?=\s*\()|\b([A-Z]{2,}(?:_[A-Z]+)*)\b|([\w.]+|\s+|[\s\S])/g,
+    [CODE.comment, CODE.string, CODE.constant, CODE.number, CODE.call, CODE.keyword, CODE.text]],
+  yml: [/(#[^\n]*)|([\w.-]+)(?=:(?:\s|$))|("[^"\n]*")|\b(true|false|on|off|null)\b|(\b\d[\w.]*\b)|([\w./:-]+)|(\s+|[\s\S])/g,
+    [CODE.comment, CODE.keyword, CODE.string, CODE.keyword, CODE.number, CODE.string, CODE.text]],
+  log: [/(\b\d\d:\d\d:\d\d\.\d+)|\b(INFO|DEBUG)\b|\b(WARN)\b|\b(ERROR|Caused by|[\w.]*Exception)\b|(\[exec-\d\])|(\b(?:[a-z]\.)+[\w.]+)|(\b\d+\b)|([\w-]+|\s+|[\s\S])/g,
+    [CODE.comment, '#5fad65', '#d6ae58', '#db5c5c', '#6f737a', '#4f8a8b', CODE.number, CODE.text]],
+};
 const MARKUP = /(<!--[\s\S]*?-->)|("(?:[^"\n])*")|(<\/?[\w:.-]+|\/?>)|([^<>"]+|[\s\S])/g;
 
 export function tokenize(name, text) {
@@ -21,6 +30,11 @@ export function tokenize(name, text) {
   }
   if (/\.md$/.test(name)) {
     for (const line of text.split(/(?<=\n)/)) out.push([line, /^#/.test(line) ? CODE.constant : /^(```|\s{4})/.test(line) ? CODE.string : CODE.text]);
+    return out;
+  }
+  const other = OTHERS[name.split('.').pop()];
+  if (other) {
+    for (const m of text.matchAll(other[0])) out.push([m[0], other[1][m.slice(1).findIndex((part) => part !== undefined)]]);
     return out;
   }
   for (const m of text.matchAll(LEXER)) {

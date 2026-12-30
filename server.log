@@ -1,0 +1,203 @@
+09:00:01.855 DEBUG [exec-4] b.cache.CacheWarmer : evicted 522 entries from cache member
+09:00:02.614 INFO  [exec-3] b.cache.CacheWarmer : cache miss for key product:98
+09:00:02.988 DEBUG [exec-8] o.s.web.servlet.DispatcherServlet : GET /health completed 200
+09:00:05.669 ERROR [exec-1] o.h.engine.jdbc.SqlExceptionHelper : deadlock detected, transaction rolled back
+09:00:09.078 INFO  [exec-4] c.z.hikari.HikariDataSource : main-pool - Added connection conn38
+09:00:11.537 ERROR [exec-4] o.s.web.servlet.DispatcherServlet : POST /api/pay/336 completed 500 in 453 ms
+09:00:13.666 INFO  [exec-2] b.order.OrderService : response body: {"id":303,"status":"DONE"}
+09:00:15.542 DEBUG [exec-2] b.member.MemberService : member 566 not found
+09:00:18.444 INFO  [exec-5] b.member.MemberService : member 778 not found
+09:00:18.568 INFO  [exec-5] c.z.hikari.HikariDataSource : main-pool - Added connection conn412
+09:00:20.154 WARN  [exec-4] c.z.hikari.HikariDataSource : main-pool - Added connection conn869
+09:00:21.016 ERROR [exec-7] o.s.web.servlet.DispatcherServlet : POST /api/pay/386 completed 500 in 727 ms
+09:00:22.738 WARN  [exec-6] c.z.hikari.HikariDataSource : main-pool - Thread starvation or clock leap detected (delta=1m799s)
+09:00:23.097 DEBUG [exec-2] b.member.MemberService : member 17 not found
+09:00:23.651 INFO  [exec-8] b.order.OrderService : response body: {"id":105,"status":"DONE"}
+09:00:26.918 INFO  [exec-8] b.cache.CacheWarmer : cache miss for key product:700
+09:00:29.005 INFO  [exec-7] b.order.OrderService : response body: {"id":789,"status":"DONE"}
+09:00:29.485 ERROR [exec-4] b.pay.PaymentClient : java.net.SocketTimeoutException: Read timed out
+    at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1128)
+    ... 824 common frames omitted
+09:00:31.915 INFO  [exec-2] b.member.MemberService : member 217 signed in from web
+09:00:32.090 ERROR [exec-5] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 454, SQLState: 23505
+09:00:32.132 INFO  [exec-2] b.batch.CleanupJob : queue size = 397, workers = 8
+09:00:32.989 INFO  [exec-8] b.order.OrderService : order 617 accepted in 379 ms
+09:00:33.513 INFO  [exec-3] b.cache.CacheWarmer : cache miss for key product:889
+09:00:34.789 WARN  [exec-3] b.order.OrderService : response body: {"id":257,"status":"DONE"}
+09:00:37.820 DEBUG [exec-2] b.order.OrderService : response body: {"id":399,"status":"DONE"}
+09:00:39.549 INFO  [exec-9] o.s.web.servlet.DispatcherServlet : Initializing Servlet dispatcherServlet
+09:00:43.495 WARN  [exec-5] b.member.MemberService : member 759 signed in from web
+09:00:45.221 INFO  [exec-2] b.cache.CacheWarmer : evicted 534 entries from cache member
+09:00:45.741 WARN  [exec-2] b.order.OrderService : order 574 rejected: stock is empty
+09:00:46.891 INFO  [exec-7] b.order.OrderService : order 768 accepted in 18 ms
+09:00:48.719 INFO  [exec-9] b.order.OrderService : order 49 accepted in 182 ms
+09:00:51.065 ERROR [exec-3] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 372, SQLState: 23505
+09:00:54.717 WARN  [exec-9] b.cache.CacheWarmer : evicted 674 entries from cache member
+09:00:57.113 ERROR [exec-1] o.h.engine.jdbc.SqlExceptionHelper : deadlock detected, transaction rolled back
+09:01:00.899 ERROR [exec-5] o.s.web.servlet.DispatcherServlet : POST /api/pay/368 completed 500 in 719 ms
+09:01:04.845 INFO  [exec-2] o.s.web.servlet.DispatcherServlet : Initializing Servlet dispatcherServlet
+09:01:06.823 ERROR [exec-6] c.z.hikari.HikariDataSource : main-pool - Connection is not available, request timed out after 30000ms
+09:01:07.385 INFO  [exec-1] c.z.hikari.HikariDataSource : main-pool - Added connection conn465
+09:01:11.075 INFO  [exec-8] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 362 ms, select * from orders where member_id = ?
+09:01:14.767 INFO  [exec-8] c.z.hikari.HikariDataSource : main-pool - Pool stats (total=10, active=811, idle=2)
+09:01:17.116 WARN  [exec-7] o.s.web.servlet.DispatcherServlet : GET /health completed 200
+09:01:19.505 INFO  [exec-2] o.s.web.servlet.DispatcherServlet : GET /health completed 200
+09:01:22.127 ERROR [exec-7] c.z.hikari.HikariDataSource : main-pool - Connection is not available, request timed out after 30000ms
+09:01:25.112 WARN  [exec-8] b.batch.CleanupJob : queue size = 754, workers = 8
+09:01:26.919 WARN  [exec-1] b.cache.CacheWarmer : cache miss for key product:533
+09:01:28.192 INFO  [exec-2] c.z.hikari.HikariDataSource : main-pool - Pool stats (total=10, active=24, idle=2)
+09:01:30.231 INFO  [exec-3] b.cache.CacheWarmer : evicted 13 entries from cache member
+09:01:33.011 WARN  [exec-6] b.order.OrderService : response body: {"id":175,"status":"DONE"}
+09:01:35.717 INFO  [exec-5] b.cache.CacheWarmer : evicted 249 entries from cache member
+09:01:36.533 INFO  [exec-6] b.pay.PaymentClient : retrying request (221 of 3)
+09:01:37.395 ERROR [exec-6] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 510, SQLState: 23505
+09:01:40.826 DEBUG [exec-5] o.s.web.servlet.DispatcherServlet : Initializing Servlet dispatcherServlet
+09:01:44.195 ERROR [exec-8] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 463, SQLState: 23505
+09:01:45.325 INFO  [exec-8] b.order.OrderService : order 393 rejected: stock is empty
+09:01:48.081 DEBUG [exec-8] b.batch.CleanupJob : heartbeat ok
+09:01:49.396 DEBUG [exec-1] c.z.hikari.HikariDataSource : main-pool - Added connection conn286
+09:01:52.177 ERROR [exec-6] b.member.MemberService : java.lang.NullPointerException: name is null
+    Caused by: java.io.IOException: Broken pipe
+    ... 579 common frames omitted
+    at b.order.OrderService.accept(OrderService.java:658)
+09:01:52.736 ERROR [exec-4] b.pay.PaymentClient : java.net.SocketTimeoutException: Read timed out
+    ... 851 common frames omitted
+    at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1128)
+09:01:53.711 ERROR [exec-2] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 646, SQLState: 23505
+09:01:55.542 ERROR [exec-2] c.z.hikari.HikariDataSource : main-pool - Connection is not available, request timed out after 30000ms
+09:01:58.348 INFO  [exec-1] b.order.OrderService : order 845 accepted in 488 ms
+09:02:01.443 INFO  [exec-6] b.cache.CacheWarmer : cache miss for key product:185
+09:02:03.656 DEBUG [exec-4] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 871 ms, select * from orders where member_id = ?
+09:02:04.016 INFO  [exec-8] b.pay.PaymentClient : receipt 399 sent
+09:02:04.825 ERROR [exec-9] o.s.web.servlet.DispatcherServlet : POST /api/pay/565 completed 500 in 584 ms
+09:02:08.091 WARN  [exec-4] b.batch.CleanupJob : queue size = 336, workers = 8
+09:02:08.499 DEBUG [exec-2] c.z.hikari.HikariDataSource : main-pool - Thread starvation or clock leap detected (delta=1m250s)
+09:02:09.771 DEBUG [exec-6] b.batch.CleanupJob : queue size = 737, workers = 8
+09:02:11.841 INFO  [exec-7] c.z.hikari.HikariDataSource : main-pool - Added connection conn453
+09:02:14.990 INFO  [exec-2] b.member.MemberService : member 31 not found
+09:02:16.749 INFO  [exec-3] o.s.web.servlet.DispatcherServlet : Completed initialization in 547 ms
+09:02:18.679 ERROR [exec-9] o.h.engine.jdbc.SqlExceptionHelper : deadlock detected, transaction rolled back
+09:02:22.122 DEBUG [exec-2] b.cache.CacheWarmer : evicted 594 entries from cache member
+09:02:25.229 INFO  [exec-9] b.order.OrderService : order 541 rejected: stock is empty
+09:02:27.848 ERROR [exec-9] o.h.engine.jdbc.SqlExceptionHelper : deadlock detected, transaction rolled back
+09:02:31.306 INFO  [exec-4] b.member.MemberService : member 689 not found
+09:02:32.556 ERROR [exec-9] o.h.engine.jdbc.SqlExceptionHelper : deadlock detected, transaction rolled back
+09:02:33.677 INFO  [exec-9] b.cache.CacheWarmer : cache miss for key product:422
+09:02:33.700 DEBUG [exec-9] b.pay.PaymentClient : retrying request (553 of 3)
+09:02:37.460 DEBUG [exec-2] b.pay.PaymentClient : receipt 822 sent
+09:02:39.474 DEBUG [exec-8] c.z.hikari.HikariDataSource : main-pool - Thread starvation or clock leap detected (delta=1m69s)
+09:02:41.171 ERROR [exec-4] b.pay.PaymentClient : java.net.SocketTimeoutException: Read timed out
+    at java.base/java.lang.Thread.run(Thread.java:829)
+    at b.pay.PaymentClient.send(PaymentClient.java:349)
+    at java.base/java.lang.Thread.run(Thread.java:829)
+09:02:44.864 INFO  [exec-1] b.cache.CacheWarmer : evicted 113 entries from cache member
+09:02:48.656 WARN  [exec-1] b.member.MemberService : member 720 signed in from web
+09:02:48.804 WARN  [exec-6] b.order.OrderService : order 234 accepted in 14 ms
+09:02:51.770 INFO  [exec-8] b.batch.CleanupJob : job finished, 636 rows removed
+09:02:54.766 ERROR [exec-4] c.z.hikari.HikariDataSource : main-pool - Connection is not available, request timed out after 30000ms
+09:02:57.641 WARN  [exec-9] b.pay.PaymentClient : retrying request (386 of 3)
+09:03:00.166 ERROR [exec-4] o.h.engine.jdbc.SqlExceptionHelper : deadlock detected, transaction rolled back
+09:03:03.707 DEBUG [exec-3] b.order.OrderService : response body: {"id":223,"status":"DONE"}
+09:03:04.662 INFO  [exec-4] b.batch.CleanupJob : job finished, 325 rows removed
+09:03:05.558 INFO  [exec-2] b.order.OrderService : order 139 accepted in 247 ms
+09:03:06.623 DEBUG [exec-7] b.pay.PaymentClient : retrying request (447 of 3)
+09:03:08.851 ERROR [exec-1] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 414, SQLState: 23505
+09:03:09.247 INFO  [exec-6] b.order.OrderService : response body: {"id":700,"status":"DONE"}
+09:03:09.722 DEBUG [exec-4] b.batch.CleanupJob : heartbeat ok
+09:03:13.013 INFO  [exec-9] c.z.hikari.HikariDataSource : main-pool - Pool stats (total=10, active=110, idle=2)
+09:03:15.528 INFO  [exec-4] b.cache.CacheWarmer : cache miss for key product:196
+09:03:16.237 INFO  [exec-1] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 691 ms, select * from orders where member_id = ?
+09:03:16.790 INFO  [exec-7] b.cache.CacheWarmer : cache miss for key product:785
+09:03:18.705 INFO  [exec-6] b.pay.PaymentClient : receipt 365 sent
+09:03:18.762 INFO  [exec-6] o.s.web.servlet.DispatcherServlet : Completed initialization in 187 ms
+09:03:21.793 INFO  [exec-2] b.batch.CleanupJob : queue size = 201, workers = 8
+09:03:23.895 DEBUG [exec-7] o.s.web.servlet.DispatcherServlet : GET /api/orders/88 completed 200 in 822 ms
+09:03:26.231 DEBUG [exec-5] b.order.OrderService : response body: {"id":600,"status":"DONE"}
+09:03:27.378 DEBUG [exec-3] c.z.hikari.HikariDataSource : main-pool - Thread starvation or clock leap detected (delta=1m836s)
+09:03:31.053 WARN  [exec-7] b.batch.CleanupJob : heartbeat ok
+09:03:34.190 WARN  [exec-2] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 213 ms, select * from orders where member_id = ?
+09:03:37.458 INFO  [exec-6] b.batch.CleanupJob : queue size = 482, workers = 8
+09:03:40.077 DEBUG [exec-5] o.s.web.servlet.DispatcherServlet : Completed initialization in 281 ms
+09:03:41.463 INFO  [exec-9] b.order.OrderService : response body: {"id":417,"status":"DONE"}
+09:03:41.780 WARN  [exec-2] b.pay.PaymentClient : receipt 511 sent
+09:03:44.903 INFO  [exec-2] b.pay.PaymentClient : receipt 25 sent
+09:03:47.932 INFO  [exec-1] b.order.OrderService : order 456 rejected: stock is empty
+09:03:51.053 INFO  [exec-5] b.order.OrderService : response body: {"id":386,"status":"DONE"}
+09:03:52.083 INFO  [exec-7] b.member.MemberService : member 565 not found
+09:03:56.047 WARN  [exec-9] c.z.hikari.HikariDataSource : main-pool - Pool stats (total=10, active=830, idle=2)
+09:03:58.497 ERROR [exec-8] o.s.web.servlet.DispatcherServlet : POST /api/pay/165 completed 500 in 397 ms
+09:04:02.473 INFO  [exec-1] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 556 ms, select * from orders where member_id = ?
+09:04:04.235 INFO  [exec-5] b.cache.CacheWarmer : evicted 293 entries from cache member
+09:04:05.735 INFO  [exec-5] b.member.MemberService : member 672 not found
+09:04:08.456 WARN  [exec-1] b.member.MemberService : member 16 signed in from web
+09:04:11.051 WARN  [exec-1] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 774 ms, select * from orders where member_id = ?
+09:04:14.730 INFO  [exec-6] b.batch.CleanupJob : heartbeat ok
+09:04:15.034 INFO  [exec-4] b.order.OrderService : order 738 rejected: stock is empty
+09:04:15.223 DEBUG [exec-4] c.z.hikari.HikariDataSource : main-pool - Pool stats (total=10, active=149, idle=2)
+09:04:17.698 INFO  [exec-2] c.z.hikari.HikariDataSource : main-pool - Added connection conn641
+09:04:18.535 INFO  [exec-8] o.s.web.servlet.DispatcherServlet : GET /api/orders/542 completed 200 in 160 ms
+09:04:19.110 ERROR [exec-5] b.pay.PaymentClient : java.net.SocketTimeoutException: Read timed out
+    at o.s.web.servlet.FrameworkServlet.service(FrameworkServlet.java:700)
+    at java.base/java.lang.Thread.run(Thread.java:829)
+    at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1128)
+    ... 763 common frames omitted
+09:04:21.287 INFO  [exec-8] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 753 ms, select * from orders where member_id = ?
+09:04:21.756 ERROR [exec-6] b.member.MemberService : java.lang.NullPointerException: name is null
+    at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1128)
+    at o.s.web.servlet.FrameworkServlet.service(FrameworkServlet.java:703)
+    Caused by: java.io.IOException: Broken pipe
+09:04:24.072 WARN  [exec-4] b.order.OrderService : response body: {"id":287,"status":"DONE"}
+09:04:27.973 DEBUG [exec-1] b.order.OrderService : response body: {"id":670,"status":"DONE"}
+09:04:30.549 INFO  [exec-7] o.s.web.servlet.DispatcherServlet : Initializing Servlet dispatcherServlet
+09:04:30.662 INFO  [exec-5] o.s.web.servlet.DispatcherServlet : Initializing Servlet dispatcherServlet
+09:04:30.961 INFO  [exec-6] c.z.hikari.HikariDataSource : main-pool - Thread starvation or clock leap detected (delta=1m565s)
+09:04:32.946 INFO  [exec-8] b.cache.CacheWarmer : evicted 217 entries from cache member
+09:04:35.999 ERROR [exec-2] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 823, SQLState: 23505
+09:04:37.834 WARN  [exec-7] b.order.OrderService : order 436 rejected: stock is empty
+09:04:41.154 WARN  [exec-6] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 159 ms, select * from orders where member_id = ?
+09:04:42.348 INFO  [exec-2] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 671 ms, select * from orders where member_id = ?
+09:04:44.243 INFO  [exec-8] b.batch.CleanupJob : job finished, 558 rows removed
+09:04:47.585 WARN  [exec-2] b.cache.CacheWarmer : evicted 845 entries from cache member
+09:04:48.858 INFO  [exec-5] b.order.OrderService : response body: {"id":620,"status":"DONE"}
+09:04:50.887 INFO  [exec-6] b.batch.CleanupJob : queue size = 148, workers = 8
+09:04:52.390 ERROR [exec-8] c.z.hikari.HikariDataSource : main-pool - Connection is not available, request timed out after 30000ms
+09:04:54.724 DEBUG [exec-5] b.member.MemberService : member 544 not found
+09:04:56.604 DEBUG [exec-9] b.batch.CleanupJob : job finished, 411 rows removed
+09:04:57.624 ERROR [exec-6] c.z.hikari.HikariDataSource : main-pool - Connection is not available, request timed out after 30000ms
+09:04:57.725 INFO  [exec-7] b.batch.CleanupJob : heartbeat ok
+09:05:00.988 INFO  [exec-7] b.order.OrderService : response body: {"id":579,"status":"DONE"}
+09:05:03.205 ERROR [exec-3] o.h.engine.jdbc.SqlExceptionHelper : deadlock detected, transaction rolled back
+09:05:03.931 INFO  [exec-1] c.z.hikari.HikariDataSource : main-pool - Pool stats (total=10, active=877, idle=2)
+09:05:04.840 INFO  [exec-5] o.s.web.servlet.DispatcherServlet : GET /health completed 200
+09:05:08.801 ERROR [exec-9] o.s.web.servlet.DispatcherServlet : POST /api/pay/67 completed 500 in 597 ms
+09:05:10.055 ERROR [exec-2] c.z.hikari.HikariDataSource : main-pool - Connection is not available, request timed out after 30000ms
+09:05:11.178 ERROR [exec-2] c.z.hikari.HikariDataSource : main-pool - Connection is not available, request timed out after 30000ms
+09:05:11.287 ERROR [exec-7] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 765, SQLState: 23505
+09:05:12.295 DEBUG [exec-6] b.order.OrderService : order 785 rejected: stock is empty
+09:05:15.430 INFO  [exec-6] b.cache.CacheWarmer : evicted 360 entries from cache member
+09:05:18.187 INFO  [exec-2] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 501 ms, select * from orders where member_id = ?
+09:05:21.090 ERROR [exec-6] o.s.web.servlet.DispatcherServlet : POST /api/pay/777 completed 500 in 848 ms
+09:05:24.588 ERROR [exec-8] o.s.web.servlet.DispatcherServlet : POST /api/pay/855 completed 500 in 93 ms
+09:05:28.514 INFO  [exec-1] o.s.web.servlet.DispatcherServlet : GET /health completed 200
+09:05:31.803 DEBUG [exec-4] c.z.hikari.HikariDataSource : main-pool - Pool stats (total=10, active=432, idle=2)
+09:05:34.842 ERROR [exec-7] o.h.engine.jdbc.SqlExceptionHelper : deadlock detected, transaction rolled back
+09:05:37.646 INFO  [exec-9] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 211 ms, select * from orders where member_id = ?
+09:05:38.845 INFO  [exec-2] b.member.MemberService : member 484 signed in from web
+09:05:40.091 ERROR [exec-8] o.h.engine.jdbc.SqlExceptionHelper : SQL Error: 65, SQLState: 23505
+09:05:40.164 INFO  [exec-3] b.cache.CacheWarmer : cache miss for key product:322
+09:05:41.638 INFO  [exec-8] b.order.OrderService : response body: {"id":243,"status":"DONE"}
+09:05:44.077 DEBUG [exec-7] b.order.OrderService : order 191 rejected: stock is empty
+09:05:44.786 ERROR [exec-9] b.member.MemberService : java.lang.NullPointerException: name is null
+    at java.base/java.lang.Thread.run(Thread.java:829)
+    ... 268 common frames omitted
+    at java.base/java.lang.Thread.run(Thread.java:829)
+    at java.base/java.lang.Thread.run(Thread.java:829)
+09:05:48.533 INFO  [exec-2] b.batch.CleanupJob : heartbeat ok
+09:05:50.512 INFO  [exec-3] b.order.OrderService : order 52 rejected: stock is empty
+09:05:53.797 INFO  [exec-5] b.pay.PaymentClient : receipt 815 sent
+09:05:57.026 DEBUG [exec-6] o.s.web.servlet.DispatcherServlet : Completed initialization in 13 ms
+09:05:58.872 INFO  [exec-3] b.order.OrderService : response body: {"id":433,"status":"DONE"}
+09:06:00.578 INFO  [exec-9] o.h.engine.jdbc.SqlExceptionHelper : slow query detected: 150 ms, select * from orders where member_id = ?
+09:06:01.118 ERROR [exec-9] b.member.MemberService : java.lang.NullPointerException: name is null
+    at b.pay.PaymentClient.send(PaymentClient.java:587)
+    ... 184 common frames omitted

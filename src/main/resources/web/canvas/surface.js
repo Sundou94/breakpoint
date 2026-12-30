@@ -46,6 +46,7 @@ export class Field {
     this.last = 0;
     this.grabbedUntil = 0;
     game.on('terrain', (m) => this.enter(m));
+    game.on('leave', () => { this.world = null; });
     game.on('fire', (shot) => this.onFire(shot));
     game.on('end', (e) => this.onEnd(e));
     game.on('boom', (e) => this.onBoom(e));

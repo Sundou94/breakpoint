@@ -7,6 +7,7 @@ export const CELL_W = 4, CELL_H = 11;
 export class World {
   constructor(message) {
     this.branch = message.branch;
+    this.file = message.file;
     this.firstLine = message.firstLine;
     this.marks = new Set(message.marks);
     this.rows = message.rows.map((row) => [...row]);
@@ -15,7 +16,7 @@ export class World {
     this.h = this.rows.length * CELL_H;
     this.colors = this.rows.map((row) => {
       const colors = [];
-      for (const [text, color] of toLines(tokenize('row.java', row.join('')))[0]) for (let i = 0; i < text.length; i++) colors.push(color);
+      for (const [text, color] of toLines(tokenize(message.file, row.join('')))[0]) for (let i = 0; i < text.length; i++) colors.push(color);
       return colors;
     });
     this.origin = this.rows.map((row) => row.join('').trimEnd());

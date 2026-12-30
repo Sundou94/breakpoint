@@ -1,0 +1,113 @@
+server:
+  port: 8787
+  shutdown: graceful
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: text/html, text/css
+  tomcat:
+    threads:
+      max: 200
+      min-spare: 10
+    accept-count: 100
+    connection-timeout: 5s
+spring:
+  application:
+    name: breakpoint
+  profiles:
+    active: local
+    include: common, secret
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:breakpoint
+    username: sa
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      pool-name: main-pool
+  jpa:
+    open-in-view: false
+    show-sql: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: true
+        default_batch_fetch_size: 100
+        jdbc.batch_size: 50
+  cache:
+    type: caffeine
+    cache-names: member, product
+    caffeine:
+      spec: maximumSize=500
+  redis:
+    host: localhost
+    port: 6379
+    timeout: 2s
+    lettuce:
+      pool:
+        max-active: 8
+        max-idle: 8
+  jackson:
+    time-zone: Asia/Seoul
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 20MB
+  messages:
+    basename: messages, errors
+    encoding: UTF-8
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: breakpoint
+logging:
+  level:
+    root: INFO
+    org.hibernate.SQL: DEBUG
+    org.springframework.web: INFO
+  file:
+    name: logs/server.log
+    max-size: 50MB
+    max-history: 30
+  pattern:
+    console: "%d %-5level %msg%n"
+feature:
+  flags:
+    new-checkout: true
+    dark-mode: false
+    beta-search: off
+  rollout:
+    percent: 25
+    regions: [kr, jp, us]
+scheduler:
+  cleanup:
+    cron: "0 0 3 * * *"
+    enabled: true
+    lock-at-most-for: 10m
+  report:
+    cron: "0 30 8 * * MON"
+    recipients: team
+storage:
+  bucket: local-files
+  region: ap-northeast-2
+  path-style-access: true
+retry:
+  max-attempts: 3
+  backoff:
+    delay: 200ms
+    multiplier: 2.0

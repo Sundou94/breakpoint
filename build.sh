@@ -7,7 +7,7 @@ javac --release 11 -encoding UTF-8 -d out/classes src/main/java/breakpoint/*.jav
 cp -R src/main/resources/web out/classes/
 mkdir -p out/classes/source/src/main/java
 cp -R src/main/java/breakpoint out/classes/source/src/main/java/
-cp -R src/main/resources/web out/classes/source/src/main/resources/
-cp README.md build.gradle settings.gradle out/classes/source/
+cp -R src/main/resources/. out/classes/source/src/main/resources/
+cp README.md build.gradle settings.gradle server.log out/classes/source/
 jar --create --file breakpoint.jar --main-class breakpoint.Main -C out/classes .
 echo "breakpoint.jar is ready"

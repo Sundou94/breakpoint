@@ -24,7 +24,7 @@ export class Dialogs {
   edit() {
     this.open = true;
     this.before = [this.chassis, this.items];
-    this.input.open('name', this.game.mine?.name || '', 12, () => this.apply());
+    this.input.open('name', this.game.mine?.name || this.game.name || '', 12, () => this.apply());
   }
 
   close() {
@@ -39,11 +39,10 @@ export class Dialogs {
   }
 
   apply() {
-    const { game } = this, name = this.input.element.value.trim() || game.mine?.name || '';
+    const { game } = this, name = this.input.element.value.trim() || game.mine?.name || game.name || '';
     localStorage.setItem('breakpoint.setup', this.setup);
     if (name !== game.mine?.name) localStorage.setItem('breakpoint.name', name);
-    Object.assign(game, { name, setup: this.setup });
-    game.send(`setup ${this.setup} ${name}`);
+    game.configure(name, this.setup);
     this.leave();
   }
 

@@ -8,6 +8,7 @@ xcopy /e /i /y /q src\main\resources out\classes\source\src\main\resources >nul
 copy /y README.md out\classes\source\ >nul
 copy /y build.gradle out\classes\source\ >nul
 copy /y settings.gradle out\classes\source\ >nul
+copy /y server.log out\classes\source\ >nul
 jar --create --file breakpoint.jar --main-class breakpoint.Main -C out\classes .
 echo breakpoint.jar is ready
 :end

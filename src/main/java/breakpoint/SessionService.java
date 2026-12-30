@@ -4,13 +4,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
- * 하나뿐인 세션. 라운드가 이어지고, 들어온 사람은 언제든 바로 참여한다. 상태는 여기서만 바뀐다.
- * 모든 일은 스레드 하나에서 차례로 처리하므로 잠금이 필요 없다.
+ * 방 하나. 라운드가 이어지고, 들어온 사람은 언제든 바로 참여한다. 이 방의 상태는 여기서만 바뀐다.
+ * 모든 방의 일은 스레드 하나에서 차례로 처리하므로 잠금이 필요 없다.
  */
 final class SessionService {
 
@@ -26,17 +23,20 @@ final class SessionService {
     /** 금을 이만큼 들거나 이만큼 쓰러뜨리면 라운드가 끝난다. */
     static final int GOAL = Integer.getInteger("goal", 20);
     static final int REST_MILLIS = 8_000;
+    /** 아무도 없는 방을 없애기까지. 새로 고치는 사이에 사라지지 않게 조금 기다린다. */
     static final int LINGER_MILLIS = 20_000;
     static final int COIN_MILLIS = 2_200;
     /** 워커 수. 처음에는 없고, 부를 때마다 다음 값으로 넘어간다. */
     static final int[] POOL = {0, 1, 3};
 
-    private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor();
+    final String id;
+    final String title;
+    final Template template;
     private final Random random = new Random();
     private final List<Member> members = new ArrayList<>();
     private final List<Coin> coins = new ArrayList<>();
-    private Document document = draw();
-    private PathResolver resolver = new PathResolver(document, members);
+    private Document document;
+    private PathResolver resolver;
     private final Environment environment = new Environment(random, System.getProperty("weather", ""));
 
     private int pool;
@@ -49,26 +49,30 @@ final class SessionService {
     private long nextRoundAt;
     private boolean dirty;
 
-    void start() {
-        loop.scheduleAtFixedRate(guard(() -> tick(System.currentTimeMillis())), TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
+    SessionService(String id, String title, Template template) {
+        this.id = id;
+        this.title = title;
+        this.template = template;
+        document = draw();
+        resolver = new PathResolver(document, members);
     }
 
     private Document draw() {
-        return new Document(random.nextInt(Document.BRANCHES.length), random.nextInt(1 << 20));
+        return new Document(template, random.nextInt(1 << 20));
     }
 
-    void submit(Runnable work) {
-        loop.execute(guard(work));
+    /** 이 방에 이어져 있는 사람 수. */
+    int people() {
+        return (int) members.stream().filter(p -> p.connection != null).count();
     }
 
-    private static Runnable guard(Runnable work) {
-        return () -> {
-            try {
-                work.run();
-            } catch (RuntimeException broken) {
-                broken.printStackTrace();
-            }
-        };
+    boolean expired(long now) {
+        return emptyAt != 0 && now - emptyAt > LINGER_MILLIS;
+    }
+
+    /** 목록에 보일 한 줄. */
+    Json summary() {
+        return new Json().put("id", id).put("title", title).put("template", template.ordinal()).put("people", people()).put("round", round);
     }
 
     // ---------------------------------------------------------------- 접속
@@ -82,13 +86,17 @@ final class SessionService {
             members.add(member);
             member.name = unique(name, member);
             equip(member, setup);
-        } else if (member.connection != null) {
-            member.connection.close();
+        } else {
+            // 탭을 복제하면 같은 토큰이 둘이 된다. 먼저 있던 쪽을 목록으로 돌려보낸다.
+            if (member.connection != null) member.connection.member = null;
+            if (member.connection != null) member.connection.send(Json.of("moved"));
+            equip(member, setup);
+            if (!name.trim().isEmpty()) member.name = unique(name, member);
         }
         member.connection = connection;
         member.away = false;
         connection.member = member;
-        connection.send(Json.of("welcome").put("id", member.id));
+        connection.send(Json.of("welcome").put("id", member.id).put("room", id).put("title", title).put("template", template.ordinal()));
         connection.send(document.describe());
         connection.send(environment.air.describe());
         connection.send(coinList());
@@ -98,12 +106,19 @@ final class SessionService {
         dirty = true;
     }
 
-    void leave(WebServer.Connection connection) {
+    /** gone이면 스스로 나간 것이라 바로 빠지고 들고 있던 금도 두고 간다. 아니면 끊긴 것이라 잠깐 기다린다. */
+    void leave(WebServer.Connection connection, boolean gone) {
         Member member = connection.member;
+        connection.member = null;
         if (member == null || member.connection != connection) return;
         member.connection = null;
         idle(member);
         member.absentAt = System.currentTimeMillis();
+        if (gone && member.playing) {
+            spill(member, member.absentAt);
+            member.playing = member.alive = member.resume = false;
+            member.restartAt = member.absentAt;
+        }
         log("info", member.name + " disconnected");
         dirty = true;
     }
@@ -248,7 +263,7 @@ final class SessionService {
 
     // ---------------------------------------------------------------- 시계
 
-    private void tick(long now) {
+    void tick(long now) {
         members.removeIf(p -> p.worker == null && p.connection == null && !p.playing && now - p.absentAt > KEEP_MILLIS);
         if (members.stream().noneMatch(p -> p.connection != null)) {
             rest(now);
@@ -297,7 +312,7 @@ final class SessionService {
             p.alive = p.playing = false;
             p.restartAt = now;
         }
-        for (int i = 0; i < 8; i++) drop(Coin.Kind.GOLD, document.opening(), 0);
+        for (int i = 0; i < 8; i++) drop(Coin.Kind.GOLD, document.deposit(), 0);
         for (int i = 0; i < 9; i++) drop(Coin.Kind.values()[1 + i % 3], document.opening(), 0);
         broadcast(roundNews(now));
         broadcast(coinList());
@@ -341,8 +356,8 @@ final class SessionService {
     }
 
     private Json place(Coin.Kind kind, long now) {
-        double[] spot = document.opening();
-        for (int i = 0; i < 6 && crowded(spot); i++) spot = document.opening();
+        double[] spot = document.deposit();
+        for (int i = 0; i < 6 && crowded(spot); i++) spot = document.deposit();
         return drop(kind, spot, now).describe();
     }
 
@@ -413,8 +428,6 @@ final class SessionService {
     /** 아무도 없으면 멈춰 두고, 불러 둔 워커도 돌려보낸다. */
     private void rest(long now) {
         if (emptyAt == 0) emptyAt = now;
-        // 새로 고치는 사이에 기록이 사라지지 않게 조금 기다린다.
-        if (now - emptyAt > LINGER_MILLIS) startedAt = 0;
         pool = 0;
         members.removeIf(p -> p.worker != null);
         for (Member p : members) p.playing = p.alive = false;

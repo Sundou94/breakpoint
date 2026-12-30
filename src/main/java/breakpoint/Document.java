@@ -20,14 +20,13 @@ final class Document {
     static final int H = ROWS * CELL_H;
     /** 사람 몸의 절반. 빈 줄 하나, 빈칸 두 개면 지나간다. */
     static final double BODY = 2.99;
-    static final String[] BRANCHES = {"feature/stream-api", "refactor/early-return", "feature/nested-loops"};
 
     /** 마지막으로 바뀐 뒤 다시 채우기까지 기다리는 시간. */
     private static final int QUIET_MILLIS = 7_000;
     /** 벽이던 자리에 사람이 있으면 이 둘레는 채우지 않는다. 길까지 나갈 틈이 남는다. */
     private static final int ASIDE = 46;
 
-    final String branch;
+    final Template template;
     final int firstLine;
     private final char[][] grid = new char[ROWS][COLS];
     /** 처음 모습. 지워진 칸은 이대로 다시 채운다. */
@@ -38,15 +37,20 @@ final class Document {
     /** 북마크가 붙은 줄. 위에서 아래로. */
     private final List<Integer> marks = new ArrayList<>();
 
-    Document(int kind, int seed) {
-        this.branch = BRANCHES[kind];
+    Document(Template template, int seed) {
+        this.template = template;
         this.random = new Random(seed);
         this.firstLine = 60 + random.nextInt(300);
         for (char[] row : grid) Arrays.fill(row, ' ');
-        List<int[]> aisles = layBlocks(kind);
-        layTurns(aisles);
+        switch (template) {
+            case QUERY:  layTables(); break;
+            case INDENT: laySteps(); break;
+            case LOGS:   layRecords(); break;
+            case CALLBACK: layNests(); break;
+            default:     layBlocks(); break;
+        }
         for (int r = 0; r < ROWS; r++) origin[r] = grid[r].clone();
-        placeMarks(aisles);
+        placeMarks();
     }
 
     // ---------------------------------------------------------------- 물리
@@ -211,23 +215,170 @@ final class Document {
         List<String> now = new ArrayList<>(), first = new ArrayList<>();
         for (char[] row : grid) now.add(new String(row));
         for (char[] row : origin) first.add(new String(row));
-        return Json.of("terrain").put("firstLine", firstLine).put("branch", branch)
+        return Json.of("terrain").put("firstLine", firstLine).put("branch", template.branch).put("file", template.file)
                 .put("rows", first).put("now", now).put("marks", marks);
+    }
+
+    /** 고르는 화면에 쓸 작은 그림. 두 칸을 하나로 줄인다. */
+    List<String> sketch() {
+        List<String> rows = new ArrayList<>();
+        for (int row = 0; row < ROWS; row++) {
+            StringBuilder line = new StringBuilder();
+            for (int col = 0; col < COLS; col += 2) line.append(filled(grid, row, col) || filled(grid, row, col + 1) ? '#' : ' ');
+            rows.add(line.toString());
+        }
+        return rows;
+    }
+
+    /** 금이 놓일 자리. 겹겹이 둘러싼 지도에서는 절반쯤이 한가운데에 놓인다. */
+    double[] deposit() {
+        double[] spot = opening();
+        if (template != Template.CALLBACK || random.nextBoolean()) return spot;
+        while (Math.abs(spot[0] - W / 2.0) > 90 || Math.abs(spot[1] - H / 2.0) > 40) spot = opening();
+        return spot;
     }
 
     // ---------------------------------------------------------------- 글자로 미로 짓기
 
+    /** 같은 열에서 끊기는 짧은 묶음을 줄 맞춰 늘어놓는다. 위아래로 곧은 길이 생겨 바둑판이 된다. */
+    private void layTables() {
+        List<int[]> aisles = new ArrayList<>();
+        int[] lanes = new int[8];
+        for (int i = 0; i < lanes.length; i++) lanes[i] = 4 + i * 21 + random.nextInt(4);
+        for (int row = 1; row < ROWS - 2; ) {
+            int thick = 2 + random.nextInt(2);
+            for (int i = 0; i < lanes.length; i++) {
+                // 가끔 옆 묶음과 이어서 길을 막는다.
+                boolean joined = i + 1 < lanes.length && random.nextInt(5) == 0;
+                int from = lanes[i], to = i + (joined ? 2 : 1) < lanes.length ? lanes[i + (joined ? 2 : 1)] - 6 : COLS - 5;
+                for (int k = 0; k < thick && row + k < ROWS - 1; k++) write(row + k, from, to);
+                if (joined) i++;
+            }
+            row += thick;
+            aisles.add(new int[] {row, Math.min(ROWS - row, 1 + random.nextInt(2))});
+            row += aisles.get(aisles.size() - 1)[1];
+        }
+        layTurns(aisles, 2, 9, 6);
+    }
+
+    /** 한 줄씩 안으로 들어가는 짧은 줄을 드문드문 놓는다. 길이라기보다 벌판이다. */
+    private void laySteps() {
+        for (int left = 2; left < COLS - 20; left += 34) {
+            for (int row = 1 + random.nextInt(3); row < ROWS - 2; ) {
+                int start = left + 4 * random.nextInt(3), steps = 2 + random.nextInt(3);
+                for (int i = 0; i < steps && row < ROWS - 1; i++, row++) {
+                    String line = pick(6 + random.nextInt(18));
+                    for (int k = 0; k < line.length() && start + i * 2 + k < COLS - 3; k++) grid[row][start + i * 2 + k] = line.charAt(k);
+                }
+                row += 2 + random.nextInt(3);
+            }
+        }
+        mend();
+    }
+
+    /** 화면 끝까지 가는 긴 줄을 겹겹이 쌓고, 줄 묶음마다 틈을 두세 군데만 낸다. */
+    private void layRecords() {
+        int last = 0;
+        for (int row = 1; row < ROWS - 1; ) {
+            int thick = 1 + random.nextInt(3), doors = 2 + random.nextInt(2);
+            List<Integer> gaps = new ArrayList<>();
+            for (int i = 0; i < doors; i++) {
+                int at;
+                do at = 6 + random.nextInt(COLS - 24); while (Math.abs(at - last) < 24);
+                last = at;
+                gaps.add(at);
+            }
+            java.util.Collections.sort(gaps);
+            gaps.add(COLS - 3 - random.nextInt(10));
+            for (int k = 0; k < thick && row < ROWS - 1; k++, row++) {
+                int from = 0;
+                for (int gap : gaps) {
+                    if (gap - from >= 6) write(row, from, gap);
+                    from = Math.max(from, gap + 6);
+                }
+            }
+            row += 1 + random.nextInt(2);
+        }
+        mend();
+    }
+
+    /** 네모난 담을 겹겹이 두르고 담마다 문을 몇 개 낸다. 한가운데는 넓은 방이다. */
+    private void layNests() {
+        for (int ring = 0; ring < 5; ring++) {
+            int top = 1 + ring * 4, bottom = ROWS - 2 - ring * 4, left = 3 + ring * 14, right = COLS - 3 - ring * 14;
+            for (int row = top; row <= bottom; row++) {
+                boolean edge = row < top + 2 || row > bottom - 2;
+                if (edge) write(row, left, right);
+                else {
+                    write(row, left, left + 9);
+                    write(row, right - 9, right);
+                }
+            }
+            for (int door = 0; door < 4; door++) {
+                // 앞의 둘은 위와 아래, 뒤의 둘은 왼쪽과 오른쪽.
+                if (door < 2) {
+                    int at = left + 12 + random.nextInt(right - left - 30), row = door == 0 ? top : bottom - 1;
+                    for (int k = 0; k < 2; k++) Arrays.fill(grid[row + k], at, at + 6, ' ');
+                } else {
+                    int row = top + 2 + random.nextInt(Math.max(1, bottom - top - 5)), at = door == 2 ? left : right - 9;
+                    for (int k = 0; k < 2; k++) Arrays.fill(grid[row + k], at, at + 9, ' ');
+                }
+            }
+        }
+        for (int row = 22; row <= 25; row += 3) {
+            write(row, 78, 86);
+            write(row, 91, 99);
+        }
+        mend();
+    }
+
+    /** 갇힌 자리가 남아 있으면 그 옆의 글자를 지워 큰길과 잇는다. */
+    private void mend() {
+        while (!connected()) {
+            int[] reached = distances(anchor() / COLS, anchor() % COLS);
+            boolean opened = false;
+            for (int at = 0; at < reached.length && !opened; at++) {
+                if (reached[at] >= 0 || !standable(at / COLS, at % COLS)) continue;
+                int row = at / COLS, col = at % COLS, way = row > ROWS / 2 ? -1 : 1;
+                for (int k = row; k >= 0 && k < ROWS && !(standable(k, col) && reached[k * COLS + col] >= 0); k += way) {
+                    for (int c = Math.max(0, col - 2); c < Math.min(COLS, col + 2); c++) grid[k][c] = ' ';
+                }
+                opened = true;
+            }
+        }
+    }
+
+    /** 가장 넓게 이어진 길 위의 한 자리. */
+    private int anchor() {
+        boolean[] seen = new boolean[ROWS * COLS];
+        int best = -1, most = 0;
+        for (int at = 0; at < seen.length; at++) {
+            if (seen[at] || !standable(at / COLS, at % COLS)) continue;
+            int[] steps = distances(at / COLS, at % COLS);
+            int size = 0;
+            for (int k = 0; k < steps.length; k++) {
+                if (steps[k] < 0) continue;
+                seen[k] = true;
+                size++;
+            }
+            if (size <= most) continue;
+            most = size;
+            best = at;
+        }
+        return best;
+    }
+
     /**
      * 한두 줄 비우고 두세 줄 채우기를 되풀이한다. 채운 묶음마다 드나들 틈을 몇 개 낸다.
-     * 틈은 열을 맞춰 정렬한 코드처럼 보인다. 돌려주는 것은 빈 줄 묶음의 [첫 줄, 줄 수].
+     * 틈은 열을 맞춰 정렬한 코드처럼 보인다.
      */
-    private List<int[]> layBlocks(int kind) {
+    private void layBlocks() {
         List<int[]> aisles = new ArrayList<>();
         int row = 1;
         aisles.add(new int[] {0, 1});
         while (row < ROWS - 2) {
-            int thick = Math.min(ROWS - 1 - row, 1 + random.nextInt(kind == 0 ? 3 : 4)), wide = 5 + random.nextInt(3);
-            int indent = 4 * (1 + random.nextInt(kind == 2 ? 6 : 4)), end = COLS - 4 - random.nextInt(26);
+            int thick = Math.min(ROWS - 1 - row, 1 + random.nextInt(4)), wide = 5 + random.nextInt(3);
+            int indent = 4 * (1 + random.nextInt(4)), end = COLS - 4 - random.nextInt(26);
             List<Integer> gaps = new ArrayList<>();
             for (int at = indent + 14 + random.nextInt(22); at < end - 14; at += 24 + random.nextInt(26)) gaps.add(at);
             gaps.add(end);
@@ -240,21 +391,21 @@ final class Document {
                 }
             }
             row += thick;
-            int blank = Math.min(ROWS - row, 1 + (random.nextInt(5) < 2 ? 1 : 0));
+            int blank = Math.min(ROWS - row, 1 + random.nextInt(6) / 5);
             if (blank > 0) aisles.add(new int[] {row, blank});
             row += blank;
         }
-        return aisles;
+        layTurns(aisles, 16, 9, 14);
     }
 
     /** 빈 줄 군데군데에 짧은 코드를 놓아 길을 꺾는다. 갈 수 없는 자리가 생기면 놓지 않는다. */
-    private void layTurns(List<int[]> aisles) {
+    private void layTurns(List<int[]> aisles, int turns, int least, int spread) {
         for (int[] aisle : aisles) {
-            if (aisle[0] == 0) continue;
-            for (int turn = 0; turn < 7; turn++) {
-                int length = 9 + random.nextInt(18), start = 4 * (2 + random.nextInt((COLS - 40) / 4));
+            if (aisle[0] == 0 || aisle[1] == 0) continue;
+            for (int turn = 0; turn < turns; turn++) {
+                int length = least + random.nextInt(spread), start = 4 * (2 + random.nextInt((COLS - 40) / 4));
                 boolean free = true;
-                for (int c = start - 7; c < start + length + 7; c++) free &= c < 0 || c >= COLS || grid[aisle[0]][c] == ' ';
+                for (int c = start - 6; c < start + length + 6; c++) free &= c < 0 || c >= COLS || grid[aisle[0]][c] == ' ';
                 if (!free) continue;
                 for (int i = 0; i < aisle[1]; i++) write(aisle[0] + i, start, start + length);
                 if (connected()) continue;
@@ -274,10 +425,13 @@ final class Document {
         return wanted == reached;
     }
 
-    /** 여덟 줄쯤마다 빈 줄 하나에 북마크를 붙인다. */
-    private void placeMarks(List<int[]> aisles) {
-        for (int[] aisle : aisles) {
-            if (marks.isEmpty() ? aisle[0] >= 2 : aisle[0] - marks.get(marks.size() - 1) >= 7) marks.add(aisle[0]);
+    /** 여덟 줄쯤마다 넉넉히 빈 줄 하나에 북마크를 붙인다. */
+    private void placeMarks() {
+        for (int row = 2; row < ROWS; row++) {
+            if (!marks.isEmpty() && row - marks.get(marks.size() - 1) < 7) continue;
+            int room = 0;
+            for (int col = 0; col < COLS; col++) if (standable(row, col)) room++;
+            if (room > 30) marks.add(row);
         }
     }
 
@@ -293,15 +447,18 @@ final class Document {
     /** 이 프로젝트의 소스에서 길이가 가장 비슷한 줄을 고른다. 최근에 쓴 줄은 피한다. */
     private String pick(int length) {
         List<String> close = new ArrayList<>();
-        for (int slack = 1; close.size() < 4 && slack < 130; slack += 2) {
+        for (int slack = 1; close.size() < 3 && slack < 130; slack += 2) {
             close.clear();
-            for (String line : SourceIndex.CODE) {
+            for (String line : SourceIndex.lines(template)) {
                 if (line.length() <= length && line.length() >= length - slack && !recent.contains(line)) close.add(line);
             }
         }
-        String line = close.isEmpty() ? "return;" : close.get(random.nextInt(close.size()));
+        // 짧은 자리에 맞는 줄은 몇 개 없어서 다시 쓴다.
+        if (close.isEmpty()) for (String line : SourceIndex.lines(template)) if (line.length() <= length) close.add(line);
+        if (close.isEmpty()) close = SourceIndex.lines(template);
+        String line = close.get(random.nextInt(close.size()));
         recent.add(line);
-        if (recent.size() > 120) recent.remove(0);
+        if (recent.size() > Math.min(120, SourceIndex.lines(template).size() / 3)) recent.remove(0);
         return line;
     }
 }

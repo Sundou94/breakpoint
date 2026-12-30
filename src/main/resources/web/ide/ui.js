@@ -135,7 +135,7 @@ export class UI {
 
   /** 파일 종류 표시. */
   badge(path, x, y) {
-    const kinds = { java: ['C', C.blue, 8], js: ['JS', C.yellow, 3], html: ['<>', C.orange, 3], xml: ['<>', C.orange, 3], md: ['M', C.blue, 3], gradle: ['G', C.green, 3] };
+    const kinds = { java: ['C', C.blue, 8], js: ['JS', C.yellow, 3], html: ['<>', C.orange, 3], xml: ['<>', C.orange, 3], md: ['M', C.blue, 3], sql: ['DB', C.orange, 3], yml: ['Y', C.purple, 3], log: ['≡', C.soft, 3], gradle: ['G', C.green, 3] };
     const [letter, color, radius] = kinds[path.split('.').pop()] || ['·', C.soft, 3];
     this.ctx.globalAlpha = 0.24;
     this.rect(x + 1, y + 1, 14, 14, color, radius);

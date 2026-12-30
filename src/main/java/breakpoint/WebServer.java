@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit;
 /** 화면 파일과 WebSocket을 한 포트에서 내보내는 작은 서버. JDK 말고는 아무것도 쓰지 않는다. */
 final class WebServer {
 
-    private static final int MAX_CONNECTIONS = 64;
+    private static final int MAX_CONNECTIONS = 160;
     private static final int MAX_MESSAGE = 2048;
     private static final long PING_NANOS = 12_000_000_000L;
     private static final String WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -40,27 +40,28 @@ final class WebServer {
     static final List<String> PROJECT = Arrays.asList(
             JAVA + "Coin.java", JAVA + "Document.java", JAVA + "Environment.java", JAVA + "Json.java",
             JAVA + "Main.java", JAVA + "Member.java", JAVA + "PathResolver.java",
-            JAVA + "Profile.java", JAVA + "Runner.java", JAVA + "SessionService.java", JAVA + "SourceIndex.java", JAVA + "Task.java",
-            JAVA + "WebServer.java", JAVA + "Worker.java",
+            JAVA + "Profile.java", JAVA + "Runner.java", JAVA + "SessionRegistry.java", JAVA + "SessionService.java", JAVA + "SourceIndex.java", JAVA + "Task.java",
+            JAVA + "Template.java", JAVA + "WebServer.java", JAVA + "Worker.java",
             WEB + "canvas/surface.js", WEB + "canvas/marks.js", WEB + "canvas/ambient.js", WEB + "canvas/document.js",
-            WEB + "ide/code.js", WEB + "ide/dialogs.js", WEB + "ide/shell.js", WEB + "ide/ui.js",
+            WEB + "ide/code.js", WEB + "ide/dialogs.js", WEB + "ide/shell.js", WEB + "ide/ui.js", WEB + "ide/welcome.js",
             WEB + "client.js", WEB + "index.html", WEB + "main.js",
-            "README.md", "build.gradle", "settings.gradle");
+            "src/main/resources/application.yml", "src/main/resources/orders.js", "src/main/resources/query.sql",
+            "README.md", "build.gradle", "server.log", "settings.gradle");
 
     private static final List<String> ASSETS = Arrays.asList(
             "index.html", "main.js", "client.js", "canvas/surface.js",
-            "canvas/marks.js", "canvas/ambient.js", "canvas/document.js", "ide/code.js", "ide/dialogs.js", "ide/shell.js", "ide/ui.js",
+            "canvas/marks.js", "canvas/ambient.js", "canvas/document.js", "ide/code.js", "ide/dialogs.js", "ide/shell.js", "ide/ui.js", "ide/welcome.js",
             "fonts/jetbrains-mono.woff2", "fonts/inter.woff2");
 
     private final int port;
-    private final SessionService session;
+    private final SessionRegistry registry;
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final Semaphore slots = new Semaphore(MAX_CONNECTIONS);
     private ServerSocket socket;
 
-    WebServer(int port, SessionService session) {
+    WebServer(int port, SessionRegistry registry) {
         this.port = port;
-        this.session = session;
+        this.registry = registry;
     }
 
     void bind() throws IOException {
@@ -178,7 +179,7 @@ final class WebServer {
             connection.listen(new DataInputStream(in));
         } finally {
             connection.close();
-            session.submit(() -> session.leave(connection));
+            registry.submit(() -> registry.close(connection));
         }
     }
 
@@ -197,7 +198,10 @@ final class WebServer {
         private final Socket client;
         private final OutputStream out;
         private final BlockingQueue<byte[]> outbox = new ArrayBlockingQueue<>(512);
+        /** 들어가 있는 방과 그 안의 나. 고르는 동안에는 없다. */
+        SessionService session;
         Member member;
+        String token, setup, name;
 
         Connection(Socket client, OutputStream out) {
             this.client = client;
@@ -267,13 +271,17 @@ final class WebServer {
         private void receive(String text) {
             String[] part = text.split(" ", 2);
             String rest = part.length > 1 ? part[1] : "";
-            session.submit(() -> {
-                if (part[0].equals("hello") && member == null) {
-                    String[] hello = rest.split(" ", 3);
-                    if (hello.length == 3 && hello[0].length() >= 8) session.join(this, hello[0], hello[1], hello[2]);
-                } else if (member != null && member.connection == this) {
-                    session.command(member, part[0], rest);
+            registry.submit(() -> {
+                if (token != null) {
+                    registry.command(this, part[0], rest);
+                    return;
                 }
+                String[] hello = rest.split(" ", 3);
+                if (!part[0].equals("hello") || hello.length < 3 || hello[0].length() < 8) return;
+                token = hello[0];
+                setup = hello[1];
+                name = hello[2];
+                registry.hello(this);
             });
         }
 

@@ -33,8 +33,22 @@ export const WEATHER = {
   TYPHOON: ['typhoon', '태풍', '소용돌이가 수류탄을 끌어당김'],
 };
 
+/** 탭마다 하나. 새로 고쳐도 같은 사람으로 돌아온다. */
+function freshToken() {
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  sessionStorage.setItem('breakpoint.token', token);
+  return token;
+}
+
 export class Game {
   constructor() {
+    /** 고를 수 있는 지도와, 열린 방. */
+    this.templates = [];
+    this.rooms = [];
+    /** 들어가 있는 방. 고르는 동안에는 null. */
+    this.room = null;
+    this.busy = false;
+    this.notice = '';
     this.players = [];
     this.me = 0;
     this.wind = 0;
@@ -96,27 +110,55 @@ export class Game {
 
   // ---------------------------------------------------------------- 접속
 
-  /** setup은 "구성,작업,작업". 끊기면 같은 값으로 다시 들어간다. */
-  join(name, setup) {
-    this.name = name;
-    this.setup = setup;
-    let token = sessionStorage.getItem('breakpoint.token');
-    if (!token) {
-      token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
-      sessionStorage.setItem('breakpoint.token', token);
-    }
+  /** setup은 "구성,작업,작업". 끊기면 같은 값으로 다시 잇고, 있던 방으로 돌아간다. */
+  connect(name, setup) {
+    Object.assign(this, { name, setup });
+    const token = sessionStorage.getItem('breakpoint.token') || freshToken(), back = sessionStorage.getItem('breakpoint.room');
     const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
     this.socket = socket;
+    this.busy = Boolean(back);
     socket.onopen = () => {
       this.online = true;
       socket.send(`hello ${token} ${this.setup} ${this.name}`);
+      if (back) socket.send(`enter ${back}`);
     };
     socket.onmessage = (event) => this.receive(JSON.parse(event.data));
     socket.onclose = () => {
       if (this.online) this.log('warn', 'connection lost, retrying');
       this.online = false;
-      setTimeout(() => this.join(this.name, this.setup), 1500);
+      this.rooms = [];
+      setTimeout(() => this.connect(this.name, this.setup), 1500);
     };
+  }
+
+  /** 이름이나 구성이 바뀌면 서버에도 알린다. */
+  configure(name, setup) {
+    Object.assign(this, { name, setup });
+    this.send(`setup ${setup} ${name}`);
+  }
+
+  create(template, title) {
+    this.busy = true;
+    this.send(`create ${template} ${title}`);
+  }
+
+  enter(id) {
+    this.busy = true;
+    this.send(`enter ${id}`);
+  }
+
+  leave() {
+    this.send('leave');
+    this.clear();
+  }
+
+  /** 방에 관한 것을 모두 비우고 고르는 화면으로 간다. */
+  clear() {
+    sessionStorage.removeItem('breakpoint.room');
+    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, weather: 'CLEAR', wind: 0, round: { round: 1, goal: 20, start: 0, nextAt: 0 } });
+    this.shells.clear();
+    this.coins.clear();
+    this.emit('leave');
   }
 
   send(text) {
@@ -133,8 +175,31 @@ export class Game {
   receive(message) {
     const now = performance.now();
     switch (message.t) {
+      case 'catalog':
+        this.templates = message.templates;
+        break;
+      case 'rooms':
+        this.rooms = message.rooms;
+        break;
+      case 'gone':
+      case 'full':
+        this.clear();
+        this.notice = message.t === 'full' ? `방은 ${message.most}개까지 열 수 있어요.` : '그 방은 이미 닫혔어요.';
+        break;
+      case 'moved':
+        // 같은 사람이 다른 탭에서 들어왔다. 이 탭은 새 사람이 되어 고르는 화면으로 간다.
+        freshToken();
+        this.clear();
+        this.notice = '다른 탭에서 이 방을 이어 갔어요.';
+        this.socket.close();
+        break;
       case 'welcome':
+        if (this.room?.id !== message.room) Object.assign(this, { logs: [], chats: [], players: [], result: null });
         this.me = message.id;
+        this.room = { id: message.room, title: message.title, template: message.template };
+        this.busy = false;
+        this.notice = '';
+        sessionStorage.setItem('breakpoint.room', message.room);
         this.shells.clear();
         this.emit('welcome', message);
         break;
@@ -188,10 +253,10 @@ export class Game {
         break;
       }
       case 'round':
+        if (message.round !== this.round.round || !this.round.start) this.log('info', `build #${message.round} started`);
         this.round = { round: message.round, goal: message.goal, start: now - message.age, nextAt: message.next ? now + message.next : 0 };
         this.shells.clear();
         if (!message.next) this.result = null;
-        this.log('info', `build #${message.round} started`);
         break;
       case 'finish':
         this.result = message;
