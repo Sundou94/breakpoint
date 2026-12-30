@@ -1,4 +1,4 @@
-import { ITEMS, push, shellAt } from '../client.js';
+import { fly, ITEMS } from '../client.js';
 import { CODE } from '../ide/code.js';
 import { drawTank, MUZZLE, PIVOT } from './marks.js';
 import { WeatherFx } from './ambient.js';
@@ -7,11 +7,10 @@ import { CELL_H, CELL_W, World } from './document.js';
 /**
  * 편집기 안의 전장. 첫째 목표는 눈에 띄지 않는 것이다.
  * 화면은 흔들리지 않고, 빛나는 것도 큰 움직임도 없다. 알려야 할 일은 편집기에 원래 있는 표시로 알린다.
- *   커서가 있는 줄 = 지금 차례, 같은 낱말 표시 = 내 탱크, 줄 끝 작성자 = 이름과 체력, 변경 막대 = 터진 줄
+ *   커서가 있는 줄 = 내 탱크가 선 줄, 같은 낱말 표시 = 내 탱크, 줄 끝 작성자 = 이름과 체력, 변경 막대 = 터진 줄
  */
 
 const SCALE = 2;
-const GRAVITY = 0.0488;
 const MAX_SPEED = 5.2;
 const GUTTER = 62;
 const LINE = CELL_H * SCALE;
@@ -32,18 +31,19 @@ export class Field {
     this.bits = [];
     this.flashes = [];
     this.trail = [];
-    this.deaths = new Set();
+    this.glide = null;
     this.lastPower = 0;
     this.charging = false;
     this.clock = 0;
     this.last = 0;
     this.grabbedUntil = 0;
-    this.focus = null;
     game.on('terrain', (m) => this.enter(m));
     game.on('fire', (shot) => this.onFire(shot));
     game.on('boom', (e) => this.onBoom(e));
     game.on('bore', (e) => this.crumble(this.world.carve(e.x, e.y, e.r), e, 0.4));
-    game.on('fork', () => {});
+    game.on('kill', (e) => this.onKill(e));
+    game.on('spawn', (e) => this.place(e));
+    game.on('hop', (e) => this.place(e));
     game.on('item', (e) => this.onItem(e));
   }
 
@@ -51,44 +51,45 @@ export class Field {
     this.world = new World(message);
     this.game.world = this.world;
     this.views.clear();
-    this.deaths.clear();
+    this.glide = null;
     this.sky.clear();
     this.bits = [];
     this.flashes = [];
-    this.focus = null;
     this.cam = { x: 0, y: 0 };
   }
 
   // ---------------------------------------------------------------- 사건
 
   onFire(shot) {
-    const view = this.views.get(shot.id), p = this.game.players.find((each) => each.id === shot.id);
-    if (p && p.id === this.game.me) this.lastPower = p.power;
+    const view = this.views.get(shot.by);
     if (view) view.recoil = 1;
-    this.trail = [];
   }
 
   onBoom(e) {
     this.crumble(this.world.carve(e.x, e.y, e.r), e, 1);
-    this.focus = e.y;
     this.flashes.push({ x: e.x, y: e.y, r: e.r, at: this.clock });
-    for (const hit of e.hits) {
-      const view = this.views.get(hit.id);
-      if (!view) continue;
-      view.note = `-${hit.damage}`;
-      view.noteAt = this.clock;
-      if (hit.hp <= 0) this.deaths.add(this.rowOf(view));
-    }
+    for (const hit of e.hits) this.jot(hit.id, `-${hit.damage}`);
+  }
+
+  onKill(e) {
+    if (e.by) this.jot(e.by, '+1');
   }
 
   onItem(e) {
-    const view = this.views.get(e.id), p = this.game.players.find((each) => each.id === e.id);
-    if (!view) return;
-    view.note = ITEMS[e.item].name;
-    view.noteAt = this.clock;
-    if (ITEMS[e.item].name !== 'Move Refactor') return;
-    Object.assign(view, { x: e.x, y: e.y, vy: 0 });
+    this.jot(e.id, ITEMS[e.item].name);
+    if (ITEMS[e.item].name === 'Move Refactor') this.place(e);
+  }
+
+  jot(id, note) {
+    const view = this.views.get(id);
+    if (view) Object.assign(view, { note, noteAt: this.clock });
+  }
+
+  /** 걸어간 것이 아니라 새 자리에 바로 선다. */
+  place(e) {
+    const p = this.game.find(e.id);
     if (p) Object.assign(p, { x: e.x, y: e.y });
+    this.views.delete(e.id);
   }
 
   /** 지워진 글자 가운데 몇 개만 떨어뜨린다. */
@@ -129,13 +130,8 @@ export class Field {
       b.y += b.vy;
     }
     this.bits = this.bits.filter((b) => b.age < 46);
-    this.flashes = this.flashes.filter((f) => now - f.at < 900);
-    if (game.shot) {
-      for (const shell of game.shot.shells) {
-        const at = shellAt(shell, game.shot.tick);
-        if (at) this.trail.push({ x: at.x, y: at.y, age: 0 });
-      }
-    }
+    this.flashes = this.flashes.filter((f) => now - f.at < 700);
+    for (const shell of game.shells.values()) if (!shell.stuck) this.trail.push({ x: shell.x, y: shell.y, age: 0 });
     for (const t of this.trail) t.age++;
     this.trail = this.trail.filter((t) => t.age < 16);
     if (now > this.grabbedUntil) this.scroll();
@@ -144,46 +140,51 @@ export class Field {
   follow(p) {
     let v = this.views.get(p.id);
     if (!v) {
-      v = { x: p.x, y: p.y, angle: p.angle, walk: 0, vy: 0, recoil: 0, still: 99 };
+      v = { x: p.x, y: p.y, angle: p.angle, walk: 0, recoil: 0, still: 99 };
       this.views.set(p.id, v);
     }
-    const dx = p.x - v.x, step = Math.abs(dx) > 30 ? dx : clamp(dx * 0.35, -1.2, 1.2);
+    const step = (p.x - v.x) * 0.4;
     v.x += step;
     v.walk += Math.abs(step);
     v.still = Math.abs(step) > 0.1 ? 0 : v.still + 1;
-    if (p.y > v.y + 2) {
-      v.vy = Math.min(5, v.vy + 0.18);
-      v.y = Math.min(p.y, v.y + v.vy);
-    } else {
-      v.vy = 0;
-      v.y = mix(v.y, p.y, 0.3);
-    }
+    v.y = mix(v.y, p.y, 0.45);
     v.angle = p.id === this.game.me ? p.angle : mix(v.angle, p.angle, 0.3);
     v.recoil *= 0.85;
   }
 
-  /** 필요한 줄이 화면 밖일 때만 편집기처럼 세로로 조용히 넘긴다. */
+  /**
+   * 가장자리에 가까워졌을 때만 한 번에 몇 칸씩 넘기고 다시 멈춘다. 늘 글자 한 칸의 배수라 글자가 떨리지 않는다.
+   * 걸음마다 화면이 따라가면 옆에서 보기에 눈에 띄고 코드처럼 보이지도 않는다.
+   */
   scroll() {
-    const { game, view, world } = this, most = Math.max(0, world.h - view.h / SCALE + CELL_H * 2);
-    const active = this.views.get(game.phase === 'LOBBY' ? game.me : game.active);
-    const y = game.shot && this.focus !== null ? this.focus : active?.y;
-    if (!game.shot) this.focus = null;
-    if (y === undefined) return;
-    const top = this.cam.y + 5 * CELL_H, bottom = this.cam.y + view.h / SCALE - 4 * CELL_H;
-    const want = y < top ? y - 5 * CELL_H : y > bottom ? y - view.h / SCALE + 4 * CELL_H : this.cam.y;
-    this.cam.y = clamp(mix(this.cam.y, want, 0.12), 0, most);
-    const wide = view.w / SCALE;
-    if (wide < world.w && active) {
-      const x = active.x < this.cam.x + 30 ? active.x - 60 : active.x > this.cam.x + wide - 50 ? active.x - wide + 80 : this.cam.x;
-      this.cam.x = clamp(mix(this.cam.x, x, 0.12), 0, world.w - wide);
+    const { view, world, cam } = this, mine = this.views.get(this.game.me);
+    if (!mine) return;
+    const wide = view.w / SCALE, high = view.h / SCALE, y = Math.min(mine.y, world.h);
+    if (!this.glide) {
+      let { x: gx, y: gy } = cam;
+      if (mine.x < cam.x + 48 || mine.x > cam.x + wide - 48) gx = mine.x < cam.x + 48 ? mine.x - wide * 0.62 : mine.x - wide * 0.38;
+      if (y < cam.y + 4 * CELL_H || y > cam.y + high - 3 * CELL_H) gy = y - high * 0.5;
+      this.glide = this.snap(gx, gy);
     }
+    const { glide } = this, near = (v, to, by) => (v < to ? Math.min(to, v + by) : Math.max(to, v - by));
+    cam.x = near(cam.x, glide.x, CELL_W * 4);
+    cam.y = near(cam.y, glide.y, CELL_H);
+    if (cam.x === glide.x && cam.y === glide.y) this.glide = null;
+  }
+
+  snap(x, y) {
+    const { view, world } = this, wide = Math.max(0, world.w - view.w / SCALE), high = Math.max(0, world.h - view.h / SCALE + 6);
+    return { x: Math.ceil(clamp(x, 0, wide) / CELL_W) * CELL_W, y: Math.ceil(clamp(y, 0, high) / CELL_H) * CELL_H };
   }
 
   pan(dx, dy) {
     if (!this.world) return;
+    if (this.clock > this.grabbedUntil) this.grab = { ...this.cam };
     this.grabbedUntil = this.clock + 2600;
-    this.cam.y = clamp(this.cam.y - dy / SCALE, 0, Math.max(0, this.world.h - this.view.h / SCALE + CELL_H * 2));
-    this.cam.x = clamp(this.cam.x - dx / SCALE, 0, Math.max(0, this.world.w - this.view.w / SCALE));
+    this.glide = null;
+    this.grab.x = clamp(this.grab.x - dx / SCALE, 0, Math.max(0, this.world.w - this.view.w / SCALE));
+    this.grab.y = clamp(this.grab.y - dy / SCALE, 0, Math.max(0, this.world.h - this.view.h / SCALE + 6));
+    Object.assign(this.cam, this.snap(this.grab.x, this.grab.y));
   }
 
   rowOf(v) {
@@ -212,25 +213,24 @@ export class Field {
     const { game, world, cam } = this, left = area.x + GUTTER;
     const toX = (x) => left + (x - cam.x) * SCALE, toY = (y) => area.y + 4 + (y - cam.y) * SCALE;
     const from = Math.floor(cam.y / CELL_H) - 1, to = from + Math.ceil(area.h / LINE) + 2;
-    const active = game.phase === 'LOBBY' ? null : this.views.get(game.active), caret = active ? this.rowOf(active) : -1;
-    if (active) {
+    const mine = this.views.get(game.me), me = game.mine, caret = mine ? this.rowOf(mine) : -1;
+    if (mine) {
       ctx.fillStyle = '#26282e';
       ctx.fillRect(area.x, toY(caret * CELL_H), area.w, LINE);
     }
     for (const f of this.flashes) this.mark(ctx, f, toX, toY);
-    const mine = this.views.get(game.me), me = game.mine;
-    if (mine && me?.playing && me.alive) {
+    if (mine && me?.alive) {
       ctx.fillStyle = '#373b45';
       ctx.beginPath();
       ctx.roundRect(toX(mine.x) - 10, toY(mine.y) - 12, 20, 16, 2);
       ctx.fill();
     }
     ctx.font = FONT;
-    world.draw(ctx, toX(0), toY(0), CELL, LINE, from, to, this.sky.bend(game));
+    world.draw(ctx, toX(0), toY(0), CELL, LINE, from, to);
     this.sky.draw(ctx, game, world, toX, toY);
     this.fallen(ctx, toX, toY);
     this.shells(ctx, toX, toY);
-    if (game.myTurn) this.aim(ctx, toX, toY);
+    if (game.free) this.aim(ctx, toX, toY);
     this.tanks(ctx, toX, toY);
     this.authors(ctx, toX, toY);
     this.gutter(ctx, area, from, to, caret, toY);
@@ -238,7 +238,7 @@ export class Field {
 
   /** 터진 자리의 칸이 찾기 결과처럼 잠깐 칠해졌다가 사라진다. */
   mark(ctx, f, toX, toY) {
-    ctx.globalAlpha = Math.max(0, 1 - (this.clock - f.at) / 900) * 0.75;
+    ctx.globalAlpha = Math.max(0, 1 - (this.clock - f.at) / 700) * 0.6;
     ctx.fillStyle = '#2d543f';
     for (let row = Math.floor((f.y - f.r) / CELL_H); row <= (f.y + f.r) / CELL_H; row++) {
       const dy = row * CELL_H + 7 - f.y, half = Math.sqrt(Math.max(0, f.r * f.r - dy * dy));
@@ -268,13 +268,8 @@ export class Field {
       ctx.fillRect(Math.round(toX(t.x)), Math.round(toY(t.y)), 1.5, 1.5);
     }
     ctx.globalAlpha = 1;
-    const shot = this.game.shot;
-    if (!shot) return;
     ctx.fillStyle = '#ced0d6';
-    for (const shell of shot.shells) {
-      const at = shellAt(shell, shot.tick);
-      if (at) ctx.fillRect(Math.round(toX(at.x)) - 1, Math.round(toY(at.y)) - 1, 3, 3);
-    }
+    for (const shell of this.game.shells.values()) if (!shell.stuck) ctx.fillRect(Math.round(toX(shell.x)) - 1, Math.round(toY(shell.y)) - 1, 3, 3);
   }
 
   tanks(ctx, toX, toY) {
@@ -287,14 +282,14 @@ export class Field {
         chassis: p.chassis, facing: p.facing, angle: v.angle, walk: v.walk, moving: v.still < 5, recoil: v.recoil, dead: !p.alive,
         color: !p.alive ? '#4b5059' : own ? '#e3e5ea' : '#a9b7c6',
       });
-      if (p.shield && p.alive) {
+      if ((p.shield || p.guard) && p.alive) {
         ctx.strokeStyle = '#5e6167';
         ctx.lineWidth = 1;
         ctx.strokeRect(Math.round(toX(v.x)) - 10.5, Math.round(toY(v.y)) - 13.5, 21, 17);
       }
     }
     const v = this.views.get(game.me);
-    if (v && game.myTurn && this.clock % 1060 < 560) {
+    if (v && game.free && this.clock % 1060 < 560) {
       ctx.fillStyle = '#ced0d6';
       ctx.fillRect(Math.round(toX(v.x)) - 12, toY(this.rowOf(v) * CELL_H) + 3, 1.5, LINE - 6);
     }
@@ -305,17 +300,16 @@ export class Field {
     const { game, world } = this, p = game.mine, v = this.views.get(p.id);
     if (!v) return;
     const power = this.charging ? p.power : this.lastPower || 60, speed = (MAX_SPEED * power) / 100, a = (v.angle * Math.PI) / 180;
-    const at = { x: v.x + Math.cos(a) * p.facing * MUZZLE, y: v.y - PIVOT - Math.sin(a) * MUZZLE, vx: Math.cos(a) * p.facing * speed, vy: -Math.sin(a) * speed };
-    const drift = p.calm ? 0 : p.chassis === 3 ? 0.6 : 1, gap = Math.max(3, Math.round(11 / Math.max(1, speed)));
-    const last = p.profiling ? 900 : gap * (game.weather === 'FOG' ? 3 : 6);
+    const at = {
+      x: v.x + Math.cos(a) * p.facing * MUZZLE, y: v.y - PIVOT - Math.sin(a) * MUZZLE, vx: Math.cos(a) * p.facing * speed, vy: -Math.sin(a) * speed, age: 0,
+      wind: p.profiling ? game.wind : 0, weather: p.profiling ? game.weather : 'CLEAR', eyeX: game.eye.x, eyeY: game.eye.y, drift: p.calm ? 0 : p.chassis === 3 ? 0.6 : 1,
+    };
+    const gap = Math.max(3, Math.round(11 / Math.max(1, speed))), last = p.profiling ? 900 : gap * (game.weather === 'FOG' ? 3 : 6);
     ctx.fillStyle = '#6f737a';
-    for (let tick = 1; tick <= last; tick++) {
-      at.vy += GRAVITY;
-      if (p.profiling) push(at, game, drift, tick);
-      at.x += at.vx;
-      at.y += at.vy;
+    while (at.age < last) {
+      fly(at);
       if (at.y > world.h || world.isSolid(at.x, at.y)) break;
-      if (tick % gap === 0) ctx.fillRect(Math.round(toX(at.x)), Math.round(toY(at.y)), 2, 2);
+      if (at.age % gap === 0) ctx.fillRect(Math.round(toX(at.x)), Math.round(toY(at.y)), 2, 2);
     }
     if (p.profiling) {
       ctx.strokeStyle = '#6f737a';
@@ -337,8 +331,8 @@ export class Field {
       if (!p.playing || !v || v.y > world.h) continue;
       const fresh = v.note && this.clock - v.noteAt < 3200, chat = game.chats.findLast((c) => c.id === p.id);
       let text = p.alive ? `${p.name}, ${p.hp}` : `${p.name}, deleted`;
-      if (!p.online) text = `${p.name}, offline`;
-      if (fresh) text += ` (${v.note})`;
+      if (p.heldUntil > now) text += ' (suspended)';
+      else if (fresh) text += ` (${v.note})`;
       if (chat && now - chat.at < 6000) text += ` · ${chat.text}`;
       const row = this.rowOf(v);
       if (!rows.has(row)) rows.set(row, []);
@@ -354,7 +348,9 @@ export class Field {
   }
 
   gutter(ctx, area, from, to, caret, toY) {
-    const { world, sky } = this;
+    const { game, world, sky } = this, now = performance.now();
+    // 멈춰 선 탱크의 줄에는 진짜 중단점처럼 붉은 점이 붙는다.
+    const held = new Set(game.players.filter((p) => p.alive && p.heldUntil > now && this.views.has(p.id)).map((p) => this.rowOf(this.views.get(p.id))));
     ctx.fillStyle = '#1e1f22';
     ctx.fillRect(area.x, area.y, GUTTER - 6, area.h);
     ctx.font = FONT;
@@ -367,12 +363,18 @@ export class Field {
         ctx.fillRect(area.x, y - LINE / 2, GUTTER - 6, LINE);
       }
       ctx.fillStyle = row === caret ? '#a1a3ab' : '#4b5059';
-      if (this.deaths.has(row)) {
-        ctx.fillStyle = '#8f4a4a';
+      if (held.has(row)) {
+        ctx.fillStyle = '#a35252';
         ctx.beginPath();
         ctx.arc(area.x + GUTTER - 27, y, 5, 0, 7);
         ctx.fill();
       } else ctx.fillText(String(row + world.firstLine), area.x + GUTTER - 20, y + 0.5);
+      if (world.marks.has(row)) {
+        ctx.fillStyle = '#8a8f98';
+        ctx.beginPath();
+        for (const [dx, dy] of [[0, -5], [7, -5], [7, 5], [3.5, 2], [0, 5]]) ctx.lineTo(area.x + 6 + dx, y + dy);
+        ctx.fill();
+      }
       if (world.changed.has(row)) {
         ctx.fillStyle = '#4a6a8f';
         ctx.fillRect(area.x + GUTTER - 9, y - LINE / 2, 3, LINE);
@@ -386,7 +388,7 @@ export class Field {
       ctx.strokeStyle = CODE.comment;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(area.x + 9, toY((Math.floor(sky.eye.y / CELL_H) + 0.5) * CELL_H), 3.5, 0.6, 5.6);
+      ctx.arc(area.x + GUTTER - 14, toY((Math.floor(sky.eye.y / CELL_H) + 0.5) * CELL_H), 3, 0.6, 5.6);
       ctx.stroke();
     }
   }

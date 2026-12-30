@@ -1,0 +1,31 @@
+plugins {
+    id 'application'
+}
+
+version = '0.4.0'
+
+application {
+    mainClass = 'breakpoint.Main'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 11
+}
+
+// 편집기에서 열어 볼 소스도 jar에 함께 넣는다.
+processResources {
+    from(projectDir) {
+        include 'src/main/java/**/*.java', 'src/main/resources/web/**/*.js', 'src/main/resources/web/index.html'
+        include 'README.md', 'build.gradle', 'settings.gradle'
+        into 'source'
+    }
+}
+
+jar {
+    archiveFileName = 'breakpoint.jar'
+    destinationDirectory = projectDir
+    manifest {
+        attributes 'Main-Class': 'breakpoint.Main'
+    }
+}

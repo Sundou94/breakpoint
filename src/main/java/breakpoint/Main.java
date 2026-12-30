@@ -14,15 +14,15 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : DEFAULT_PORT;
-        SessionRegistry registry = new SessionRegistry();
-        WebServer server = new WebServer(port, registry);
+        SessionService session = new SessionService();
+        WebServer server = new WebServer(port, session);
         try {
             server.bind();
         } catch (java.net.BindException busy) {
             System.err.println("Port " + port + " is already in use. Try: java -jar breakpoint.jar " + (port + 1));
             System.exit(1);
         }
-        registry.start();
+        session.start();
         System.out.println();
         System.out.println("  breakpoint is running");
         System.out.println();

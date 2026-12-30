@@ -9,6 +9,7 @@ export class World {
     this.branch = message.branch;
     this.firstLine = message.firstLine;
     this.notes = message.notes;
+    this.marks = new Set(message.marks);
     this.rows = message.rows.map((row) => [...row]);
     this.cols = this.rows[0].length;
     this.w = this.cols * CELL_W;
@@ -18,8 +19,11 @@ export class World {
       for (const [text, color] of toLines(tokenize('row.java', row.join('')))[0]) for (let i = 0; i < text.length; i++) colors.push(color);
       return colors;
     });
-    /** 터진 자리를 버전 관리의 변경 표시로 남긴다. */
+    this.origin = this.rows.map((row) => row.join('').trimEnd());
+    this.rows = message.now.map((row) => [...row]);
+    /** 처음과 달라진 줄. 버전 관리의 변경 표시로 보인다. */
     this.changed = new Set();
+    this.rows.forEach((row, j) => this.compare(j));
   }
 
   isSolid(x, y) {
@@ -29,11 +33,22 @@ export class World {
     return this.rows[Math.floor(y / CELL_H)][Math.floor(x / CELL_W)] !== ' ';
   }
 
+  compare(j) {
+    if (this.rows[j].join('').trimEnd() === this.origin[j]) this.changed.delete(j);
+    else this.changed.add(j);
+  }
+
+  /** 지워졌던 글자 하나가 다시 채워진다. */
+  type(row, col, ch) {
+    this.rows[row][col] = ch;
+    this.compare(row);
+  }
+
   carve(cx, cy, r) {
     const gone = [];
     this.rows.forEach((row, j) => row.forEach((ch, i) => {
       const dx = i * CELL_W + 2 - cx, dy = j * CELL_H + 7 - cy;
-      if (ch === ' ' || dx * dx + dy * dy > r * r) return;
+      if (ch === ' ' || j === this.rows.length - 1 || dx * dx + dy * dy > r * r) return;
       gone.push({ ch, color: this.colors[j][i], x: i * CELL_W + 2, y: j * CELL_H + 7 });
       row[i] = ' ';
       this.changed.add(j);
@@ -55,8 +70,8 @@ export class World {
     return this.h + 60;
   }
 
-  /** 줄마다 색이 같은 글자끼리 묶어 그린다. */
-  draw(ctx, x, y, cell, line, from, to, bend) {
+  /** 줄마다 색이 같은 글자끼리 묶어 그린다. x와 y가 정수라 글자는 늘 같은 모양이고, 지워질 때 말고는 움직이지 않는다. */
+  draw(ctx, x, y, cell, line, from, to) {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     this.notes.forEach((note, j) => {
@@ -74,10 +89,9 @@ export class World {
         }
         const start = i;
         let run = '';
-        const push = bend ? bend(start * CELL_W, j * CELL_H + 6) : null;
         while (i < row.length && row[i] !== ' ' && colors[i] === colors[start]) run += row[i++];
         ctx.fillStyle = colors[start];
-        ctx.fillText(run, x + start * cell + (push ? push[0] : 0), mid + (push ? push[1] : 0));
+        ctx.fillText(run, x + start * cell, mid);
       }
     }
   }

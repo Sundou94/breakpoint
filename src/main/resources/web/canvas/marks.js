@@ -1,10 +1,10 @@
 /** 글자 한두 개만 한 탱크. 점 하나가 화면의 한 픽셀이라 멀리서는 기호처럼 보인다. */
 
 export const CHASSIS = [
-  { name: 'Beetle', note: '멀리 움직임', hp: 100, fuel: 160, force: 100, drift: 100 },
-  { name: 'Crawler', note: '튼튼하지만 느림', hp: 130, fuel: 80, force: 100, drift: 100 },
-  { name: 'Kettle', note: '세게 때리지만 약함', hp: 90, fuel: 100, force: 120, drift: 100 },
-  { name: 'Walker', note: '바람에 덜 밀림', hp: 100, fuel: 110, force: 100, drift: 60 },
+  { name: 'Beetle', note: '가장 빠름', hp: 100, speed: 175, lift: 100, force: 100, drift: 100 },
+  { name: 'Crawler', note: '튼튼하지만 느림', hp: 130, speed: 100, lift: 90, force: 100, drift: 100 },
+  { name: 'Kettle', note: '세게 때리지만 약함', hp: 90, speed: 125, lift: 100, force: 120, drift: 100 },
+  { name: 'Walker', note: '높이 뛰고 바람에 덜 밀림', hp: 100, speed: 135, lift: 140, force: 100, drift: 60 },
 ];
 
 export const PIVOT = 5;

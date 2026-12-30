@@ -16,9 +16,9 @@ final class SourceIndex {
     static final List<String> NOTES = new ArrayList<>();
 
     /** 뜻이 너무 드러나는 주석은 배경에 쓰지 않는다. */
-    private static final Pattern TELLING = Pattern.compile(".*(탱크|포탄|포신|발사|쏘|쏜|맞|봇|판 |한 판|피해|체력|태풍|날씨|바람|비가|눈은|눈이|땅|하늘|무기|아이템|폭발|터|게임|승패|안개|소용돌이|기어|연료|딱딱|차례).*");
+    private static final Pattern TELLING = Pattern.compile(".*(탱크|포탄|포신|발사|쏘|쏜|맞|봇|판 |한 판|피해|체력|태풍|날씨|바람|비가|눈은|눈이|땅|하늘|무기|아이템|폭발|터|게임|승패|안개|소용돌이|기어|연료|딱딱|점수|쓰러|날아|갇히|비탈|기어|조준).*");
 
-    private static final Pattern LOUD = Pattern.compile("(?i).*(tank|weapon|kettle|beetle|crawler|walker|typhoon|gale|shield|boom|firewall|kills).*");
+    private static final Pattern LOUD = Pattern.compile("(?i).*(tank|weapon|kettle|beetle|crawler|walker|typhoon|gale|shield|boom|fire|firewall|kills|deaths|terminate|foe|flying|climb|fallspeed|wreck|bore|miss|kill|spawn|armed|suspend|jump|hop\\b|boom|fire|grounded).*");
 
     static {
         Set<String> code = new LinkedHashSet<>(), notes = new LinkedHashSet<>();
@@ -43,12 +43,12 @@ final class SourceIndex {
         }
         if (bytes == null) return;
         for (String raw : new String(bytes, StandardCharsets.UTF_8).split("\r?\n")) {
-            String line = raw.trim();
+            String line = raw.trim().replaceAll(" {2,}", " ");
             boolean plain = line.chars().allMatch(c -> c >= 32 && c < 127);
             if (TELLING.matcher(line).matches() || LOUD.matcher(line).matches()) continue;
             if (line.startsWith("* ") && line.length() > 8) notes.add(line.substring(2));
             else if (line.startsWith("/** ")) notes.add(line.substring(4).replace(" */", ""));
-            else if (plain && line.length() >= 6 && !line.startsWith("\"") && !line.startsWith("JAVA +") && !line.startsWith("*") && !line.startsWith("/")) code.add(line);
+            else if (plain && line.length() >= 6 && !line.startsWith("import ") && !line.startsWith("package ") && !line.startsWith("\"") && !line.startsWith("JAVA +") && !line.startsWith("*") && !line.startsWith("/")) code.add(line);
         }
     }
 }

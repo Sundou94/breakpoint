@@ -37,6 +37,9 @@ const ICONS = {
   chart: ['M2 13.5h12M2 11c2.5-8.5 8-8.5 11 0M13 11l-2-.6M13 11l.8-2'],
   plus: ['M8 3v10M3 8h10'],
   warn: ['M8 2.4 14.4 13.4H1.6zM8 6.6v3M8 11.4v.2'],
+  gear: ['M8 10.4a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8zM8 2.4v1.8M8 11.8v1.8M2.4 8h1.8M11.8 8h1.8M4 4l1.3 1.3M10.7 10.7 12 12M12 4l-1.3 1.3M5.3 10.7 4 12'],
+  gradle: ['M2.5 3h4v4h-4zM2.5 9.5h4v4h-4zM9 5h4.5M9 11.5h4.5'],
+  pause: ['M8 13.2A5.2 5.2 0 1 0 8 2.8a5.2 5.2 0 0 0 0 10.4zM6.5 5.8v4.4M9.5 5.8v4.4'],
   target: ['M8 13.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM8 1v4M8 11v4M1 8h4M11 8h4'],
 };
 const paths = {};
@@ -132,7 +135,7 @@ export class UI {
 
   /** 파일 종류 표시. */
   badge(path, x, y) {
-    const kinds = { java: ['C', C.blue, 8], js: ['JS', C.yellow, 3], html: ['<>', C.orange, 3], xml: ['<>', C.orange, 3], md: ['M', C.blue, 3] };
+    const kinds = { java: ['C', C.blue, 8], js: ['JS', C.yellow, 3], html: ['<>', C.orange, 3], xml: ['<>', C.orange, 3], md: ['M', C.blue, 3], gradle: ['G', C.green, 3] };
     const [letter, color, radius] = kinds[path.split('.').pop()] || ['·', C.soft, 3];
     this.ctx.globalAlpha = 0.24;
     this.rect(x + 1, y + 1, 14, 14, color, radius);

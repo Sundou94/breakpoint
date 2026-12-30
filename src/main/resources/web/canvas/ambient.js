@@ -1,6 +1,6 @@
 import { CELL_H, CELL_W, INSET } from './document.js';
 
-/** 날씨. 지나가는 사람 눈에 띄지 않게 공백 표시 점보다 조금 옅은 색으로만 그린다. */
+/** 날씨. 공백 표시 점보다 조금 옅은 색으로만 그린다. 글자는 절대 움직이지 않는다. */
 
 const FAINT = '#3b3f45', SOFT = '#4b5059';
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -9,7 +9,7 @@ const near = (v, to, by) => (v < to ? Math.min(to, v + by) : Math.max(to, v - by
 export class WeatherFx {
   constructor() {
     this.level = { RAIN: 0, SNOW: 0, FOG: 0, GALE: 0, TYPHOON: 0 };
-    this.drops = Array.from({ length: 70 }, () => ({ x: rand(0, 530), y: rand(-20, 396), z: rand(0.7, 1.2), p: rand(0, 6) }));
+    this.drops = Array.from({ length: 120 }, () => ({ x: rand(0, 704), y: rand(-20, 528), z: rand(0.7, 1.2), p: rand(0, 6) }));
     this.snow = new Map();
     this.eye = { x: 260, y: 40 };
     this.clock = 0;
@@ -50,30 +50,13 @@ export class WeatherFx {
     if (this.snow.size < 160) this.snow.set(key, 1);
   }
 
-  /** 태풍의 눈 둘레 글자가 1~3픽셀 돌아가며 흔들리고, 강풍에는 옆으로 1픽셀 떤다. */
-  bend(game) {
-    const { TYPHOON, GALE } = this.level;
-    if (TYPHOON < 0.05 && GALE < 0.05) return null;
-    return (x, y) => {
-      if (TYPHOON > 0.05) {
-        const d = Math.hypot(x - this.eye.x, y - this.eye.y);
-        if (d < 80) {
-          const k = (1 - d / 80) * 5 * TYPHOON, a = this.clock * 0.035 + d * 0.06;
-          return [Math.cos(a) * k, Math.sin(a) * k];
-        }
-      }
-      const sway = Math.sin(this.clock * 0.05 + x * 0.05 + y * 0.4);
-      return sway > 0.86 ? [Math.sign(game.wind) * Math.max(GALE, TYPHOON), 0] : null;
-    };
-  }
-
   draw(ctx, game, world, toX, toY) {
     const { RAIN, SNOW, GALE, TYPHOON, FOG } = this.level, wet = Math.max(RAIN * 0.8, TYPHOON);
     if (wet > 0) {
       ctx.strokeStyle = FAINT;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (const d of this.drops.slice(0, 70 * wet)) {
+      for (const d of this.drops.slice(0, 120 * wet)) {
         ctx.moveTo(toX(d.x), toY(d.y));
         ctx.lineTo(toX(d.x) - game.wind * 0.45, toY(d.y) - 8);
       }
@@ -81,7 +64,7 @@ export class WeatherFx {
     }
     if (SNOW > 0) {
       ctx.fillStyle = SOFT;
-      for (const d of this.drops.slice(0, 60 * SNOW)) ctx.fillRect(Math.round(toX(d.x)), Math.round(toY(d.y)), 2, 2);
+      for (const d of this.drops.slice(0, 100 * SNOW)) ctx.fillRect(Math.round(toX(d.x)), Math.round(toY(d.y)), 2, 2);
     }
     ctx.fillStyle = '#6f737a';
     for (const key of this.snow.keys()) {
@@ -91,7 +74,7 @@ export class WeatherFx {
     }
     if (GALE > 0) {
       ctx.fillStyle = FAINT;
-      for (const d of this.drops.slice(0, 26 * GALE)) if (!world.isSolid(d.x, d.y)) ctx.fillRect(toX(d.x), Math.round(toY(d.y)), 9, 1);
+      for (const d of this.drops.slice(0, 44 * GALE)) if (!world.isSolid(d.x, d.y)) ctx.fillRect(toX(d.x), Math.round(toY(d.y)), 9, 1);
     }
     if (TYPHOON > 0) {
       ctx.fillStyle = SOFT;

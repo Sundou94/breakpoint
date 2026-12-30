@@ -40,13 +40,12 @@ final class WebServer {
     static final List<String> PROJECT = Arrays.asList(
             JAVA + "Document.java", JAVA + "Environment.java", JAVA + "Json.java",
             JAVA + "Main.java", JAVA + "Member.java", JAVA + "PathResolver.java",
-            JAVA + "Profile.java", JAVA + "Runner.java", JAVA + "SessionRegistry.java",
-            JAVA + "SessionService.java", JAVA + "SourceIndex.java", JAVA + "Task.java",
+            JAVA + "Profile.java", JAVA + "Runner.java", JAVA + "SessionService.java", JAVA + "SourceIndex.java", JAVA + "Task.java",
             JAVA + "WebServer.java", JAVA + "Worker.java",
             WEB + "canvas/surface.js", WEB + "canvas/marks.js", WEB + "canvas/ambient.js", WEB + "canvas/document.js",
             WEB + "ide/code.js", WEB + "ide/dialogs.js", WEB + "ide/shell.js", WEB + "ide/ui.js",
             WEB + "client.js", WEB + "index.html", WEB + "main.js",
-            "README.md", "pom.xml");
+            "README.md", "build.gradle", "settings.gradle");
 
     private static final List<String> ASSETS = Arrays.asList(
             "index.html", "main.js", "client.js", "canvas/surface.js",
@@ -54,14 +53,14 @@ final class WebServer {
             "fonts/jetbrains-mono.woff2", "fonts/inter.woff2");
 
     private final int port;
-    private final SessionRegistry registry;
+    private final SessionService session;
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final Semaphore slots = new Semaphore(MAX_CONNECTIONS);
     private ServerSocket socket;
 
-    WebServer(int port, SessionRegistry registry) {
+    WebServer(int port, SessionService session) {
         this.port = port;
-        this.registry = registry;
+        this.session = session;
     }
 
     void bind() throws IOException {
@@ -108,10 +107,6 @@ final class WebServer {
         String path = request[1].split("\\?")[0];
         if (path.equals("/ws")) {
             upgrade(client, in, out, headers);
-            return;
-        }
-        if (path.equals("/rooms")) {
-            respond(out, "200 OK", "application/json; charset=utf-8", registry.listing().getBytes(StandardCharsets.UTF_8));
             return;
         }
         byte[] body = path.startsWith("/source/") ? source(path.substring(8)) : asset(path.substring(1));
@@ -183,9 +178,7 @@ final class WebServer {
             connection.listen(new DataInputStream(in));
         } finally {
             connection.close();
-            registry.submit(() -> {
-                if (connection.session != null) connection.session.leave(connection);
-            });
+            session.submit(() -> session.leave(connection));
         }
     }
 
@@ -205,7 +198,6 @@ final class WebServer {
         private final OutputStream out;
         private final BlockingQueue<byte[]> outbox = new ArrayBlockingQueue<>(512);
         Member member;
-        SessionService session;
 
         Connection(Socket client, OutputStream out) {
             this.client = client;
@@ -275,12 +267,10 @@ final class WebServer {
         private void receive(String text) {
             String[] part = text.split(" ", 2);
             String rest = part.length > 1 ? part[1] : "";
-            registry.submit(() -> {
+            session.submit(() -> {
                 if (part[0].equals("hello") && member == null) {
                     String[] hello = rest.split(" ", 3);
-                    if (hello.length == 3 && hello[0].length() >= 8) {
-                        registry.join(this, hello[0], SessionService.number(hello[1], 0), hello[2]);
-                    }
+                    if (hello.length == 3 && hello[0].length() >= 8) session.join(this, hello[0], hello[1], hello[2]);
                 } else if (member != null && member.connection == this) {
                     session.command(member, part[0], rest);
                 }

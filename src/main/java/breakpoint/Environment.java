@@ -12,16 +12,47 @@ final class Environment {
     private static final double EYE_PULL = 0.046;
     private static final int EYE_TICKS = 420;
 
+    /** 어느 한때의 값. 날아가는 동안에는 떠날 때의 값을 그대로 쓴다. */
+    static final class Air {
+        final Kind kind;
+        final int wind;
+        final double eyeX, eyeY;
+
+        Air(Kind kind, int wind, double eyeX, double eyeY) {
+            this.kind = kind;
+            this.wind = wind;
+            this.eyeX = eyeX;
+            this.eyeY = eyeY;
+        }
+
+        /** 값 하나를 한 틱만큼 옮긴다. */
+        void push(PathResolver.Trace trace) {
+            trace.vx += wind * WIND * trace.drift;
+            if (kind != Kind.TYPHOON || trace.age > EYE_TICKS) return;
+            double dx = eyeX - trace.x, dy = eyeY - trace.y, distance = Math.hypot(dx, dy);
+            if (distance > EYE_REACH || distance < 1) return;
+            double pull = EYE_PULL * (1 - distance / EYE_REACH) * trace.drift / distance;
+            trace.vx += (dx * .55 - dy) * pull;
+            trace.vy += (dy * .55 + dx) * pull;
+        }
+
+        /** 젖으면 조금 더 넓게, 눈이 쌓이면 조금 덜 지워진다. */
+        int radius(Runner runner) {
+            return kind == Kind.SNOW ? runner.radius * 4 / 5 : kind == Kind.RAIN ? runner.radius * 6 / 5 : runner.radius;
+        }
+
+        Json describe() {
+            return Json.of("env").put("weather", kind.name()).put("wind", wind).put("eyeX", eyeX).put("eyeY", eyeY);
+        }
+    }
+
     private final Random random;
     private final Kind[] script;
     private int changes;
-    private int turnsLeft;
+    private int holds;
+    Air air = new Air(Kind.CLEAR, 0, 0, 0);
 
-    Kind kind = Kind.CLEAR;
-    int wind;
-    double eyeX, eyeY;
-
-    /** script가 비어 있지 않으면 그 순서대로만 바뀐다. 시험하거나 날씨를 고정할 때 쓴다. */
+    /** script가 비어 있지 않으면 그 순서대로만 바뀐다. 시험하거나 하나로 고정할 때 쓴다. */
     Environment(Random random, String script) {
         this.random = random;
         String[] names = script.isEmpty() ? new String[0] : script.toUpperCase().split(",");
@@ -29,31 +60,20 @@ final class Environment {
         for (int i = 0; i < names.length; i++) this.script[i] = Kind.valueOf(names[i].trim());
     }
 
-    void reset() {
-        changes = 0;
-        turnsLeft = 0;
-        kind = Kind.CLEAR;
-    }
-
-    /** 새 차례. 날씨가 바뀌었으면 true. */
-    boolean nextTurn() {
-        Kind before = kind;
-        if (turnsLeft-- <= 0) {
+    /** 외부 요인을 새로 정한다. 종류가 바뀌었으면 true. */
+    boolean shift() {
+        Kind kind = air.kind;
+        if (holds-- <= 0) {
             kind = pick();
             changes++;
-            turnsLeft = 1 + random.nextInt(2);
+            holds = 1 + random.nextInt(2);
         }
-        int side = random.nextBoolean() ? 1 : -1;
-        if (kind == Kind.TYPHOON) {
-            wind = side * (7 + random.nextInt(4));
-            eyeX = 100 + random.nextInt(Document.W - 200);
-            eyeY = 24 + random.nextInt(40);
-        } else if (kind == Kind.GALE) {
-            wind = side * (6 + random.nextInt(3));
-        } else {
-            wind = random.nextInt(11) - 5;
-        }
-        return kind != before;
+        int side = random.nextBoolean() ? 1 : -1, wind = random.nextInt(11) - 5;
+        if (kind == Kind.TYPHOON) wind = side * (7 + random.nextInt(4));
+        else if (kind == Kind.GALE) wind = side * (6 + random.nextInt(3));
+        boolean changed = kind != air.kind;
+        air = new Air(kind, wind, 100 + random.nextInt(Document.W - 200), 30 + random.nextInt(Document.H / 2));
+        return changed;
     }
 
     private Kind pick() {
@@ -61,28 +81,7 @@ final class Environment {
         Kind next;
         do {
             next = Kind.values()[random.nextInt(Kind.values().length)];
-        } while (next == kind);
+        } while (next == air.kind);
         return next;
-    }
-
-    /** 값 하나를 한 틱만큼 옮긴다. */
-    void push(PathResolver.Trace trace, double drift, int tick) {
-        trace.vx += wind * WIND * drift;
-        if (kind != Kind.TYPHOON || tick > EYE_TICKS) return;
-        double dx = eyeX - trace.x, dy = eyeY - trace.y, distance = Math.hypot(dx, dy);
-        if (distance > EYE_REACH || distance < 1) return;
-        double pull = EYE_PULL * (1 - distance / EYE_REACH) * drift / distance;
-        trace.vx += (dx * .55 - dy) * pull;
-        trace.vy += (dy * .55 + dx) * pull;
-    }
-
-    /** 비가 오면 땅이 질어 연료가 두 배로 든다. */
-    int fuelCost() {
-        return kind == Kind.RAIN || kind == Kind.TYPHOON ? 2 : 1;
-    }
-
-    /** 쌓인 눈은 폭발을 조금 삼킨다. */
-    int radius(Runner runner) {
-        return kind == Kind.SNOW ? runner.radius * 4 / 5 : runner.radius;
     }
 }
