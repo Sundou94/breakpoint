@@ -11,6 +11,10 @@ final class PathResolver {
     static final double MAX_SPEED = 5.2;
     static final int MUZZLE = 6;
     private static final int MAX_TICKS = 900;
+    /** 한 사람이 한꺼번에 띄울 수 있는 수. */
+    private static final int MAX_FLYING = 15;
+    /** 자리가 바뀐 사람은 한동안 다시 바뀌지 않는다. */
+    private static final int SETTLE_MILLIS = 5_000;
     private static final int BORE_DEPTH = 24;
     /** 떠난 직후에는 자기 자신에게 닿지 않는다. */
     private static final int CLEAR_TICKS = 14;
@@ -68,9 +72,12 @@ final class PathResolver {
     }
 
     void launch(Member origin, Environment.Air air) {
+        if (traces.stream().filter(trace -> trace.origin == origin).count() >= MAX_FLYING) return;
         Trace trace = aim(nextId++, origin, origin.runner, air, origin.angle, origin.power, origin.facing);
-        trace.suspend = origin.armed;
-        origin.armed = false;
+        if (origin.runner != Runner.REBASE) {
+            trace.suspend = origin.armed;
+            origin.armed = false;
+        }
         add(trace);
     }
 
@@ -90,6 +97,7 @@ final class PathResolver {
             if (trace.runner == Runner.FORK && !trace.split && trace.vy >= 0) fork(trace);
             if (!advance(trace, true)) continue;
             if (trace.runner == Runner.DRILL && document.solid((int) trace.x, (int) trace.y)) trace.bore = BORE_DEPTH;
+            else if (trace.runner == Runner.REBASE) rebase(trace, now);
             else collapse(trace, now);
         }
         traces.removeIf(trace -> trace.done || trace.age > MAX_TICKS);
@@ -140,6 +148,42 @@ final class PathResolver {
             events.add(Json.of("bore").put("id", trace.id).put("x", (int) trace.x).put("y", (int) trace.y).put("r", 7));
         }
         if (trace.bore < 0 || trace.y > Document.H) collapse(trace, now);
+    }
+
+    /**
+     * 낸 사람이 닿은 자리로 옮겨 간다. 누군가에게 닿았으면 둘이 자리를 바꾼다.
+     * 낸 사람이 쓰러졌거나 멈춰 있거나, 가까이에 설 자리가 없으면 아무 일도 없다.
+     */
+    private void rebase(Trace trace, long now) {
+        trace.done = true;
+        Member self = trace.origin, other = null;
+        int cx = (int) trace.x, cy = (int) trace.y;
+        events.add(Json.of("boom").put("id", trace.id).put("by", self.id).put("x", cx).put("y", cy).put("r", 0)
+                .put("hits", new ArrayList<>()).put("held", new ArrayList<>()));
+        if (!self.alive || self.suspendedUntil > now) return;
+        for (Member p : members) {
+            boolean free = p.alive && p != self && p.guardUntil <= now && p.suspendedUntil <= now && p.settledUntil <= now;
+            if (free && Math.hypot(p.centerX() - trace.x, p.centerY() - trace.y) < 6) other = p;
+        }
+        if (other == null) {
+            int[] spot = document.nearest(cx, cy);
+            if (spot != null) move(self, spot[0], spot[1]);
+            return;
+        }
+        double x = self.x, y = self.y;
+        move(self, other.x, other.y);
+        move(other, x, y);
+        other.settledUntil = now + SETTLE_MILLIS;
+        other.foe = self;
+        other.foeAt = now;
+    }
+
+    private void move(Member p, double x, double y) {
+        p.x = x;
+        p.y = y;
+        p.fallSpeed = 0;
+        p.touched = true;
+        events.add(Json.of("rebase").put("id", p.id).put("x", x).put("y", y));
     }
 
     private void collapse(Trace trace, long now) {

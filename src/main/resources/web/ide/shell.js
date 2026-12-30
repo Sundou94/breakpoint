@@ -17,6 +17,14 @@ const TOOLS = [
 ];
 /** 숨긴 동안 Gradle 창에 보이는 평범한 작업들. */
 const TASKS = ['assemble', 'build', 'buildDependents', 'buildNeeded', 'classes', 'clean', 'jar', 'testClasses'];
+/** 옆에 늘 보이는 단축키. */
+const KEYS = [
+  ['이동', '← →'], ['점프', 'W'], ['각도', '↑ ↓'], ['발사', 'Space 길게'], ['북마크 위, 아래', 'Q  E'],
+  ['무기', '1  2  3  4'], ['아이템', '5  6'], ['채팅', 'Enter'], ['숨기기', 'Esc'],
+];
+/** 숨긴 동안 같은 자리에 보이는 것. */
+const MEMBERS = ['start()', 'submit(Runnable)', 'join(Connection, String, …)', 'leave(Connection)', 'command(Member, String, …)', 'configure(Member, String, …)', 'tick(long)', 'attach(Member, long)', 'flush(long)'];
+const KEYS_H = 40 + KEYS.length * 20;
 const LEVEL = { info: ['INFO ', C.green], warn: ['WARN ', C.yellow], error: ['ERROR', C.red] };
 
 export class Shell {
@@ -31,9 +39,6 @@ export class Shell {
     this.scroll = new Map();
     this.popup = null;
     this.right = 'gradle';
-    this.shots = 0;
-    /** 처음 온 사람에게만 저절로 뜬다. */
-    this.keymap = !localStorage.getItem('breakpoint.keymap');
     this.unread = 0;
     this.history = [];
     this.dialogs = new Dialogs(ui, game, input);
@@ -41,17 +46,7 @@ export class Shell {
       const [title, name, note] = WEATHER[m.weather];
       this.history = [...this.history.slice(-14), { title: `WEATHER=${title}`, body: `${name}. ${note}`, icon: 'wind', color: C.soft }];
     });
-    game.on('chat', () => { if (this.tool !== 'terminal') this.unread++; });
-  }
-
-  /** 쏠 때마다 부른다. 몇 번 쏴 봤으면 안내는 스스로 물러난다. */
-  learn() {
-    if (++this.shots === 4 && !localStorage.getItem('breakpoint.keymap')) this.gotIt();
-  }
-
-  gotIt() {
-    this.keymap = false;
-    localStorage.setItem('breakpoint.keymap', 'seen');
+    game.on('chat', () => { if (!this.tool) this.unread++; });
   }
 
   /** Esc 하나로 게임에 관한 것을 모두 걷어 낸다. 편집기와 창 배치는 그대로라서 화면이 튀지 않는다. */
@@ -86,17 +81,18 @@ export class Shell {
 
   toggleTool(id) {
     this.tool = this.tool === id ? null : id;
+    if (this.tool) this.unread = 0;
     if (id === 'terminal' && this.tool) this.openTerminal();
     else if (this.input.is('chat')) this.input.close();
   }
 
+  /** 채팅은 아래 창 오른쪽에 늘 보인다. 창을 접어 두었을 때만 편다. 보내면 바로 조종으로 돌아간다. */
   openTerminal() {
-    this.tool = 'terminal';
+    this.tool ||= 'debug';
     this.unread = 0;
     this.input.open('chat', '', 120, (text) => {
       if (text.trim()) this.game.send(`chat ${text}`);
-      else this.input.close();
-      this.input.element.value = '';
+      this.input.close();
     });
   }
 
@@ -111,9 +107,15 @@ export class Shell {
     const editor = { x: STRIPE + treeW, y: TITLE, w: w - STRIPE * 2 - treeW - rightW, h: high };
     this.titleBar(w);
     this.stripes(w, h);
-    if (treeW) this.tree(STRIPE, TITLE, treeW, high);
+    // 단축키는 프로젝트 창 아래에 둔다. 프로젝트 창이 없으면 순위 아래로 간다.
+    const low = TITLE + high - KEYS_H;
+    if (treeW) {
+      this.tree(STRIPE, TITLE, treeW, high - KEYS_H);
+      this.keys(STRIPE, low, treeW);
+    }
     this.editor(editor, now, dpr);
-    if (rightW) this[this.hidden || this.right === 'gradle' ? 'gradle' : 'notifications'](w - STRIPE - rightW, TITLE, rightW, high);
+    if (rightW) this[this.hidden || this.right === 'gradle' ? 'gradle' : 'notifications'](w - STRIPE - rightW, TITLE, rightW, treeW ? high : high - KEYS_H);
+    if (rightW && !treeW) this.keys(w - STRIPE - rightW, low, rightW);
     if (toolH) this.toolWindow(STRIPE, h - STATUS - toolH, w - STRIPE * 2, toolH, now);
     this.statusBar(w, h, now);
     if (this.popup === 'config') this.configPopup(w);
@@ -147,19 +149,20 @@ export class Shell {
     ui.iconButton('bug', right, 6, 28, { tip: 'Debug: 연습 상대 부르기 (1, 3, 없음)', color: C.green, onClick: () => game.send('pool') });
     right -= 32;
     ui.iconButton('run', right, 6, 28, { tip: 'Run (Space): 누르는 동안 힘을 모아 발사', color: C.green, disabled: !game.free, onDown: () => this.actions.charge(true) });
-    right = this.weapons(right, w >= 1180);
-    if (game.alive) this.itemButtons(right - 14, game.mine);
+    right -= 30;
+    ui.iconButton('down', right, 6, 28, { tip: 'Edit Configurations: 이름, 탱크, 아이템', on: this.popup === 'config', onColor: C.hover, onClick: () => { this.popup = this.popup ? null : 'config'; } });
+    this.configX = right - 280;
+    // 왼쪽에서 오른쪽으로 1부터 차례대로. 오른쪽 끝부터 그리므로 뒷번호 먼저 놓는다.
+    if (game.mine) right = this.itemButtons(right, game.mine);
+    this.weapons(right, w >= 1280);
   }
 
-  /** 고정해 둔 실행 구성 세 개. 누를 번호를 이름 옆에 붙인다. 좁으면 고른 것 하나만 보인다. */
+  /** 고정해 둔 실행 구성 네 개. 누를 번호를 이름 옆에 붙인다. 좁으면 고른 것 하나만 보인다. */
   weapons(right, all) {
     const { ui, game } = this, me = game.mine, picked = me?.weapon || 0, now = performance.now();
-    right -= 30;
-    ui.iconButton('down', right, 6, 28, { tip: 'Edit Configurations, Keymap', on: this.popup === 'config', onColor: C.hover, onClick: () => { this.popup = this.popup ? null : 'config'; } });
-    this.configX = right - 280;
     for (let i = WEAPONS.length - 1; i >= 0; i--) {
       if (!all && i !== picked) continue;
-      const weapon = WEAPONS[i], on = i === picked, busy = me && me.readyAt[i] > now, w = ui.measure(weapon.name) + 52;
+      const weapon = WEAPONS[i], on = i === picked, busy = me && weapon.rest >= 1000 && me.readyAt[i] > now, w = ui.measure(weapon.name) + 52;
       right -= w + 2;
       if (on || ui.over(right, 6, w, 28)) ui.rect(right, 6, w, 28, C.hover, 6);
       ui.icon(weapon.icon, right + 8, 12, on ? C.blue : C.faint);
@@ -167,7 +170,6 @@ export class Shell {
       ui.text(i + 1, right + w - 15, 20, on ? C.soft : C.faint, FONT.small);
       ui.hit(right, 6, w, 28, { cursor: 'pointer', tip: `${i + 1} 키: ${weapon.note}`, onClick: () => game.send(`weapon ${i}`) });
     }
-    return right;
   }
 
   /** 숨긴 동안의 실행 버튼들. 누르면 아무 일도 하지 않는 평범한 모습만 남긴다. */
@@ -183,24 +185,25 @@ export class Shell {
 
   itemButtons(right, me) {
     const { ui, game } = this;
-    ui.rect(right + 4, 13, 1, 14, C.edge);
     [...me.items].reverse().forEach((id, back) => {
-      const slot = me.items.length - 1 - back, armed = ITEMS[id].name === 'Breakpoint' && me.armed, item = ITEMS[id], used = me.spent.includes(id), w = ui.measure(item.name) + 56;
+      const slot = me.items.length - 1 - back, armed = (ITEMS[id].name === 'Breakpoint' && me.armed) || (ITEMS[id].name === 'Rerun' && me.rerun), item = ITEMS[id], used = me.spent.includes(id), w = ui.measure(item.name) + 56;
       right -= w;
       const live = game.free && !used, hot = live && ui.over(right, 6, w, 28);
       if (hot) ui.rect(right, 6, w, 28, C.hover, 6);
       ui.icon(used && !armed ? 'check' : item.icon, right + 6, 12, armed ? C.text : used ? '#5a5d63' : C.soft);
       ui.text(item.name, right + 27, 20, used ? '#5a5d63' : live ? C.text : C.soft);
-      ui.text(slot + 4, right + w - 20, 20, used ? '#5a5d63' : C.faint, FONT.small);
-      ui.hit(right, 6, w, 28, { cursor: live ? 'pointer' : 'default', tip: `${item.note} (${slot + 4})`, onClick: () => { if (live) game.send(`item ${slot}`); } });
-      right -= 4;
+      ui.text(slot + 5, right + w - 20, 20, used ? '#5a5d63' : C.faint, FONT.small);
+      ui.hit(right, 6, w, 28, { cursor: live ? 'pointer' : 'default', tip: `${item.note} (${slot + 5} 키)`, onClick: () => { if (live) game.send(`item ${slot}`); } });
+      right -= 2;
     });
+    if (me.items.length) ui.rect(right - 5, 13, 1, 14, C.edge);
+    return right - 10;
   }
 
   configPopup(w) {
     const { ui, game } = this, me = game.mine, x = Math.min(this.configX, w - 330), y = TITLE + 2, width = 316, now = performance.now();
     ui.hit(0, 0, w, 4000, { solid: true, onClick: () => { this.popup = null; } });
-    ui.shadow(x, y, width, 108 + WEAPONS.length * 44);
+    ui.shadow(x, y, width, 74 + WEAPONS.length * 44);
     ui.text('Run Configurations', x + 14, y + 17, C.faint, FONT.small);
     WEAPONS.forEach((weapon, i) => {
       const top = y + 30 + i * 44, left = me ? Math.max(0, me.readyAt[i] - now) : 0;
@@ -213,13 +216,11 @@ export class Shell {
       ui.hit(x + 6, top, width - 12, 42, { cursor: 'pointer', onClick: () => { game.send(`weapon ${i}`); this.popup = null; } });
     });
     ui.rect(x + 10, y + 32 + WEAPONS.length * 44, width - 20, 1, C.edge);
-    [['Edit Configurations…', '이름, 탱크, 아이템', () => this.dialogs.edit()], ['Keymap', '단축키, H', () => { this.keymap = !this.keymap; }]].forEach(([title, note, act], i) => {
-      const top = y + 36 + WEAPONS.length * 44 + i * 33;
-      if (ui.over(x + 6, top, width - 12, 30)) ui.rect(x + 6, top, width - 12, 30, C.select, 5);
-      ui.text(title, x + 16, top + 15);
-      ui.text(note, x + width - 22 - ui.measure(note, FONT.small), top + 15, C.faint, FONT.small);
-      ui.hit(x + 6, top, width - 12, 30, { cursor: 'pointer', onClick: () => { this.popup = null; act(); } });
-    });
+    const top = y + 36 + WEAPONS.length * 44, note = '이름, 탱크, 아이템';
+    if (ui.over(x + 6, top, width - 12, 30)) ui.rect(x + 6, top, width - 12, 30, C.select, 5);
+    ui.text('Edit Configurations…', x + 16, top + 15);
+    ui.text(note, x + width - 22 - ui.measure(note, FONT.small), top + 15, C.faint, FONT.small);
+    ui.hit(x + 6, top, width - 12, 30, { cursor: 'pointer', onClick: () => { this.popup = null; this.dialogs.edit(); } });
   }
 
   toggleRight(id) {
@@ -266,6 +267,30 @@ export class Shell {
         if (row.note) ui.text(row.note, left + 30 + used, ry + 12, C.faint, FONT.ui, x + w - left - 40 - used);
         if (row.act && ry + ROW > y + 38) ui.hit(x + 6, Math.max(ry, y + 38), w - 12, ROW, { cursor: 'pointer', onClick: row.act, onWheel: (d) => this.scrollBy(key, d, rows.length * ROW - h + 50) });
       });
+    });
+  }
+
+  /** 프로젝트 창 아래에 붙은 작은 도구 창. 숨기면 같은 크기의 Structure 창이 된다. */
+  keys(x, y, w) {
+    const { ui } = this;
+    ui.rect(x, y, w, KEYS_H, C.panel);
+    ui.rect(x, y, w, 1, C.line);
+    ui.text(this.hidden ? 'Structure' : 'Keymap', x + 14, y + 19, C.text, FONT.bold);
+    ui.clip(x, y, w, KEYS_H, () => {
+      if (this.hidden) {
+        MEMBERS.forEach((name, i) => {
+          const mid = y + 44 + i * 20;
+          ui.rect(x + 16, mid - 6, 13, 13, '#3d3350', 7);
+          ui.text('m', x + 18.5, mid, C.purple, FONT.small);
+          ui.text(name, x + 38, mid, C.text, FONT.ui, w - 46);
+        });
+      } else {
+        KEYS.forEach(([name, key], i) => {
+          const mid = y + 44 + i * 20;
+          ui.text(name, x + 16, mid, C.soft, FONT.small);
+          ui.text(key, x + w - 14 - ui.measure(key, FONT.small), mid, '#bcbec4', FONT.small);
+        });
+      }
     });
   }
 
@@ -326,7 +351,6 @@ export class Shell {
       ui.hit(body.x, body.y, body.w, body.h, { cursor: 'text', onClick: () => { if (this.input.is('chat')) this.input.close(); }, onDrag: (dx, dy) => this.field.pan(dx, dy), onWheel: (dy, dx) => this.field.pan(-dx, -dy) });
       this.inspections(body);
       this.scrollbar(body);
-      if (this.keymap) this.shortcuts(body);
     } else this.listing(body, this.tab);
     ui.rect(area.x, area.y + area.h - 1, area.w, 1, C.line);
   }
@@ -357,7 +381,8 @@ export class Shell {
     const alive = game.players.filter((p) => p.alive).length, wind = game.wind === 0 ? '0' : `${game.wind < 0 ? '←' : '→'} ${Math.abs(game.wind)}`;
     const parts = [String(alive), wind, game.weather === 'CLEAR' ? '' : WEATHER[game.weather][0]].filter(Boolean);
     let x = body.x + body.w - 24;
-    const y = body.y + 15;
+    const y = body.y + 15, wide = parts.reduce((sum, part) => sum + ui.measure(part, FONT.small) + 12, 0) + 22;
+    ui.rect(x - wide, y - 11, wide + 10, 22, C.editor);
     [...parts].reverse().forEach((part) => {
       x -= ui.measure(part, FONT.small);
       ui.text(part, x, y, C.soft, FONT.small);
@@ -382,24 +407,6 @@ export class Shell {
     }
   }
 
-  /** 새 기능을 알려 주는 안내 풍선처럼 뜬다. 떠 있는 동안에도 게임은 그대로 된다. */
-  shortcuts(body) {
-    const { ui } = this, rows = [
-      ['이동, 점프', '← →   W'], ['각도, 발사', '↑ ↓   Space 누르다 떼기'], ['위, 아래 북마크로', 'Q   E'],
-      ['무기, 아이템', '1 2 3   4 5'], ['채팅', 'Enter'], ['숨기기, 다시 보기', 'Esc'],
-    ];
-    const w = 330, h = 92 + rows.length * 23, x = Math.round(body.x + body.w - w - 26), y = body.y + 30;
-    ui.shadow(x, y, w, h);
-    ui.text('Keymap', x + 18, y + 22, C.text, FONT.title);
-    rows.forEach(([name, key], i) => {
-      ui.text(name, x + 18, y + 50 + i * 23, C.soft);
-      ui.text(key, x + w - 18 - ui.measure(key), y + 50 + i * 23);
-    });
-    ui.text('H 키로 다시 보기', x + 18, y + h - 25, C.faint, FONT.small);
-    ui.hit(x, y, w, h, {});
-    ui.button('Got it', x + w - 88, y + h - 39, { w: 70, onClick: () => this.gotIt() });
-  }
-
   // ---------------------------------------------------------------- 오른쪽 도구 창
 
   /** Gradle 작업 목록처럼 보이는 킬 순위. 오른쪽 숫자는 킬, 흐린 숫자는 쓰러진 횟수다. */
@@ -409,11 +416,16 @@ export class Shell {
     ui.text('Gradle', x + 14, y + 20, C.text, FONT.bold);
     ['rerun', 'plus', 'terminal', 'library'].forEach((icon, i) => ui.icon(icon, x + 14 + i * 28, y + 44, C.soft));
     ui.rect(x + 1, y + 68, w - 1, 1, C.edge);
-    const people = this.hidden ? TASKS.map((name) => ({ name })) : game.ranking;
-    const rows = [
+    const ranking = game.ranking.map((p, i) => ({ name: p.name, p, rank: i + 1 })), tight = h < 270;
+    const room = Math.max(1, Math.floor((h - 75) / ROW) - (tight ? 1 : 4));
+    // 다 못 보여 줄 만큼 많으면 위에서부터 자르고, 마지막 줄에는 나를 둔다.
+    const shown = ranking.slice(0, room), me = ranking.find((row) => row.p.id === game.me);
+    if (me && !shown.includes(me)) shown[shown.length - 1] = me;
+    const people = this.hidden ? TASKS.map((name) => ({ name })) : shown;
+    const rows = tight ? [{ depth: 1, open: true, icon: 'folder', name: 'Tasks' }, ...people.map((row) => ({ depth: 3, icon: 'gear', ...row }))] : [
       { depth: 0, open: true, icon: 'gradle', name: 'breakpoint' }, { depth: 1, open: true, icon: 'folder', name: 'Tasks' },
       { depth: 2, open: false, icon: 'folder', name: 'application' }, { depth: 2, open: true, icon: 'folder', name: 'build' },
-      ...people.map((p, i) => ({ depth: 3, icon: 'gear', name: p.name, p: this.hidden ? null : p, rank: i + 1 })),
+      ...people.map((row) => ({ depth: 3, icon: 'gear', ...row })),
       ...['documentation', 'help', 'verification'].map((name) => ({ depth: 2, open: false, icon: 'folder', name })),
       { depth: 1, open: false, icon: 'folder', name: 'Dependencies' },
     ];
@@ -426,6 +438,7 @@ export class Shell {
       const first = p && row.rank === 1 && p.kills > 0;
       ui.icon(first ? 'check' : row.icon, left, top + 4, first ? C.green : C.soft);
       left += 22;
+      if (row.name === (tight ? 'Tasks' : 'build') && !p && !this.hidden) ['D', 'K'].forEach((head, k) => ui.text(head, right - k * 20 - ui.measure(head, FONT.small), mid, C.faint, FONT.small));
       if (!p) {
         ui.text(row.name, left, mid, C.text, FONT.ui, right - left);
         return;
@@ -457,8 +470,8 @@ export class Shell {
     ui.iconButton('down', x + w - 34, y + 5, 26, { tip: 'Hide', onClick: () => this.toggleTool(this.tool) });
     const body = { x, y: y + 36, w, h: h - 36 };
     if (this.hidden) this.serverLog(body);
-    else if (this.tool === 'debug') this.debugPanel(body);
-    else if (this.tool === 'run') this.console(body, game.logs);
+    else if (this.tool === 'debug') this.debugPanel(body, now);
+    else if (this.tool === 'run') this.output(body, now);
     else this.terminal(body, now);
   }
 
@@ -471,13 +484,21 @@ export class Shell {
     });
   }
 
-  debugPanel(b) {
-    const { ui, game } = this, a = Math.min(310, b.w * 0.27), v = Math.min(230, b.w * 0.2);
+  debugPanel(b, now) {
+    const { ui } = this, a = Math.min(310, b.w * 0.27), v = Math.min(230, b.w * 0.2);
     this.threads({ ...b, w: a });
     ui.rect(b.x + a, b.y, 1, b.h, C.line);
     this.variables({ ...b, x: b.x + a + 1, w: v });
     ui.rect(b.x + a + v, b.y, 1, b.h, C.line);
-    this.console({ ...b, x: b.x + a + v + 1, w: b.w - a - v - 1 }, game.logs);
+    this.output({ ...b, x: b.x + a + v + 1, w: b.w - a - v - 1 }, now);
+  }
+
+  /** 왼쪽은 기록, 오른쪽은 채팅. */
+  output(b, now) {
+    const wide = Math.round(Math.max(Math.min(280, b.w), b.w * 0.46));
+    if (b.w > wide) this.console({ ...b, w: b.w - wide - 1 }, this.game.logs);
+    this.terminal({ ...b, x: b.x + b.w - wide, w: wide }, now);
+    this.ui.rect(b.x + b.w - wide - 1, b.y, 1, b.h, C.edge);
   }
 
   threads(b) {
@@ -518,9 +539,9 @@ export class Shell {
     ui.clip(b.x, b.y, b.w, b.h, () => logs.slice(-room).forEach((log, i) => {
       const y = b.y + 15 + i * line, [label, color] = LEVEL[log.level] || LEVEL.info;
       const time = `${log.at.toTimeString().slice(0, 8)}.${String(log.at.getMilliseconds()).padStart(3, '0')}`;
-      let x = b.x + 14 + ui.text(time, b.x + 14, y, C.faint, FONT.code) + 12;
+      let x = b.x + 14 + ui.text(b.w > 380 ? time : time.slice(0, 8), b.x + 14, y, C.faint, FONT.code) + 12;
       x += ui.text(label, x, y, color, FONT.code) + 12;
-      x += ui.text('b.SessionService', x, y, '#4f8a8b', FONT.code) + 10;
+      if (b.w > 380) x += ui.text('b.SessionService', x, y, '#4f8a8b', FONT.code) + 10;
       ui.text(`: ${log.text}`, x, y, '#bcbec4', FONT.code, b.x + b.w - x - 10);
     }));
   }
@@ -570,7 +591,7 @@ export class Shell {
     if (!this.hidden) this.progress(right - 6, mid);
   }
 
-  /** 뒤에서 도는 작업의 진행 막대가 모으는 힘, 재장전, 다시 들어가기다. 할 일이 없으면 비워 둔다. */
+  /** 뒤에서 도는 작업의 진행 막대가 모으는 힘, 긴 재장전, 다시 들어가기다. 할 일이 없으면 비워 둔다. */
   progress(right, mid) {
     const { ui, game, field } = this, me = game.mine, w = 170, x = right - w;
     if (!me) return;
@@ -579,7 +600,7 @@ export class Shell {
     if (!me.alive && back > 0) [label, part] = ['Restarting…', 1 - back / 3000];
     else if (!me.alive) return;
     else if (field.charging) [label, part] = [`Building ${me.power}%`, me.power / 100];
-    else if (reload > 0) [label, part] = ['Indexing…', 1 - reload / Math.max(reload, WEAPONS[me.weapon].rest)];
+    else if (reload > 0 && WEAPONS[me.weapon].rest >= 1000) [label, part] = ['Indexing…', 1 - reload / Math.max(reload, WEAPONS[me.weapon].rest)];
     else return;
     ui.text(label, x - ui.measure(label, FONT.small) - 10, mid, C.soft, FONT.small);
     ui.rect(x, mid - 2, w, 4, '#4e5157', 2);

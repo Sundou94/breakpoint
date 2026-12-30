@@ -13,6 +13,8 @@ import { CELL_H, CELL_W, World } from './document.js';
 const SCALE = 2;
 const MAX_SPEED = 5.2;
 const GUTTER = 62;
+/** 서버의 HOP_MILLIS와 같다. */
+const HOP_MILLIS = 3000;
 const LINE = CELL_H * SCALE;
 const CELL = CELL_W * SCALE;
 const FONT = '13px "JetBrains Mono", D2Coding, Consolas, "Malgun Gothic", Pretendard, monospace';
@@ -32,6 +34,8 @@ export class Field {
     this.flashes = [];
     this.trail = [];
     this.glide = null;
+    /** 새 자리에 선 다음에 붙일 말. */
+    this.pending = new Map();
     this.lastPower = 0;
     this.charging = false;
     this.clock = 0;
@@ -44,6 +48,10 @@ export class Field {
     game.on('kill', (e) => this.onKill(e));
     game.on('spawn', (e) => this.place(e));
     game.on('hop', (e) => this.place(e));
+    game.on('rebase', (e) => {
+      this.place(e);
+      this.pending.set(e.id, 'Rebase');
+    });
     game.on('item', (e) => this.onItem(e));
   }
 
@@ -66,8 +74,11 @@ export class Field {
   }
 
   onBoom(e) {
+    if (!e.r) return;
     this.crumble(this.world.carve(e.x, e.y, e.r), e, 1);
     this.flashes.push({ x: e.x, y: e.y, r: e.r, at: this.clock });
+    // 한꺼번에 많이 터질 때는 최근 것만 칠한다.
+    if (this.flashes.length > 8) this.flashes.shift();
     for (const hit of e.hits) this.jot(hit.id, `-${hit.damage}`);
   }
 
@@ -140,7 +151,8 @@ export class Field {
   follow(p) {
     let v = this.views.get(p.id);
     if (!v) {
-      v = { x: p.x, y: p.y, angle: p.angle, walk: 0, recoil: 0, still: 99 };
+      v = { x: p.x, y: p.y, angle: p.angle, walk: 0, recoil: 0, still: 99, note: this.pending.get(p.id), noteAt: this.clock };
+      this.pending.delete(p.id);
       this.views.set(p.id, v);
     }
     const step = (p.x - v.x) * 0.4;
@@ -238,7 +250,7 @@ export class Field {
 
   /** 터진 자리의 칸이 찾기 결과처럼 잠깐 칠해졌다가 사라진다. */
   mark(ctx, f, toX, toY) {
-    ctx.globalAlpha = Math.max(0, 1 - (this.clock - f.at) / 700) * 0.6;
+    ctx.globalAlpha = Math.max(0, 1 - (this.clock - f.at) / 700) * 0.5;
     ctx.fillStyle = '#2d543f';
     for (let row = Math.floor((f.y - f.r) / CELL_H); row <= (f.y + f.r) / CELL_H; row++) {
       const dy = row * CELL_H + 7 - f.y, half = Math.sqrt(Math.max(0, f.r * f.r - dy * dy));
@@ -347,10 +359,18 @@ export class Field {
     }
   }
 
+  ribbon(ctx, x, y, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (const [dx, dy] of [[0, 0], [7, 0], [7, 10], [3.5, 7], [0, 10]]) ctx.lineTo(x + dx, y + dy);
+    ctx.fill();
+  }
+
   gutter(ctx, area, from, to, caret, toY) {
     const { game, world, sky } = this, now = performance.now();
     // 멈춰 선 탱크의 줄에는 진짜 중단점처럼 붉은 점이 붙는다.
     const held = new Set(game.players.filter((p) => p.alive && p.heldUntil > now && this.views.has(p.id)).map((p) => this.rowOf(this.views.get(p.id))));
+    const full = clamp(1 - ((game.mine?.hopUntil || 0) - now) / HOP_MILLIS, 0, 1);
     ctx.fillStyle = '#1e1f22';
     ctx.fillRect(area.x, area.y, GUTTER - 6, area.h);
     ctx.font = FONT;
@@ -370,10 +390,14 @@ export class Field {
         ctx.fill();
       } else ctx.fillText(String(row + world.firstLine), area.x + GUTTER - 20, y + 0.5);
       if (world.marks.has(row)) {
-        ctx.fillStyle = '#8a8f98';
+        this.ribbon(ctx, area.x + 6, y - 5, '#43474e');
+        // 옮긴 뒤에는 비었다가 다시 쓸 수 있을 때까지 아래에서부터 차오른다.
+        ctx.save();
         ctx.beginPath();
-        for (const [dx, dy] of [[0, -5], [7, -5], [7, 5], [3.5, 2], [0, 5]]) ctx.lineTo(area.x + 6 + dx, y + dy);
-        ctx.fill();
+        ctx.rect(area.x + 6, y + 5 - 10 * full, 7, 10 * full);
+        ctx.clip();
+        this.ribbon(ctx, area.x + 6, y - 5, '#8a8f98');
+        ctx.restore();
       }
       if (world.changed.has(row)) {
         ctx.fillStyle = '#4a6a8f';

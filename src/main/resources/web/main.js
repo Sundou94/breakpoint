@@ -49,7 +49,6 @@ function fire() {
   if (!waiting || game.reload > 0) return;
   game.send(`fire ${me.angle} ${waiting}`);
   field.lastPower = waiting;
-  shell.learn();
   waiting = 0;
 }
 
@@ -117,9 +116,8 @@ addEventListener('keydown', (e) => {
     if (!e.repeat && shell.inArena) charge(true);
   } else if (e.code === 'KeyW') game.send('jump');
   else if (e.code === 'KeyQ' || e.code === 'KeyE') game.send(`hop ${e.code === 'KeyQ' ? -1 : 1}`);
-  else if (e.code === 'KeyH') shell.keymap = !shell.keymap;
-  else if (/^Digit[123]$/.test(e.code)) game.send(`weapon ${Number(e.code[5]) - 1}`);
-  else if (/^Digit[45]$/.test(e.code)) game.send(`item ${Number(e.code[5]) - 4}`);
+  else if (/^Digit[1-4]$/.test(e.code)) game.send(`weapon ${Number(e.code[5]) - 1}`);
+  else if (/^Digit[56]$/.test(e.code)) game.send(`item ${Number(e.code[5]) - 5}`);
   else if (e.code.startsWith('Arrow')) {
     e.preventDefault();
     held.add(e.code);

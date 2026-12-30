@@ -125,9 +125,16 @@ final class SessionService {
         if (!member.alive || now < member.suspendedUntil || member.power < 3 || now < member.readyAt[kind]) return;
         for (int i = 0; i < member.readyAt.length; i++) member.readyAt[i] = Math.max(member.readyAt[i], now + Runner.GAP);
         member.readyAt[kind] = now + member.runner.rest;
+        dirty |= member.guardUntil > now || member.armed || member.rerun;
         member.guardUntil = 0;
+        if (member.rerun && member.runner != Runner.REBASE) {
+            member.rerun = false;
+            member.repeats = Task.REPEATS;
+            member.repeatAt = now + Task.REPEAT_MILLIS;
+        }
         resolver.launch(member, environment.air);
-        dirty = true;
+        // 자주 있는 일이라 명단 전체 대신 낸 사람에게만 알린다.
+        if (member.connection != null) member.connection.send(Json.of("rest").put("wait", member.rests(now)));
     }
 
     private void useItem(Member member, int slot, long now) {
@@ -136,7 +143,7 @@ final class SessionService {
         if (member.spent.contains(item) || item == Task.HOTSWAP && member.hp >= member.profile.hp) return;
         member.spent.add(item);
         switch (item) {
-            case RERUN:    Arrays.fill(member.readyAt, 0); break;
+            case RERUN:    member.rerun = true; break;
             case HOTSWAP:  member.hp = Math.min(member.profile.hp, member.hp + Task.REPAIR); break;
             case OVERRIDE: member.calmUntil = now + Task.LASTS_MILLIS; break;
             case FIREWALL: member.shield = true; break;
@@ -254,6 +261,11 @@ final class SessionService {
             p.suspendedUntil = 0;
             dirty = true;
         }
+        if (p.repeats > 0 && now >= p.repeatAt) {
+            p.repeats--;
+            p.repeatAt = now + Task.REPEAT_MILLIS;
+            resolver.launch(p, environment.air);
+        }
         if (p.worker != null) {
             if (p.hp < p.profile.hp * .45) useItem(p, p.items.indexOf(Task.HOTSWAP), now);
             int whim = p.worker.whim(now);
@@ -293,6 +305,7 @@ final class SessionService {
         p.alive = false;
         p.playing = true;
         p.moving = 0;
+        p.repeats = 0;
         p.deaths++;
         p.foe = null;
         p.restartAt = now + RESTART_MILLIS;

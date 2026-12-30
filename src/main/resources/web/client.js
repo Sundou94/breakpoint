@@ -3,14 +3,15 @@
 const GRAVITY = 0.0488;
 
 export const WEAPONS = [
-  { name: 'Main', icon: 'terminal', note: '한 발, 재장전 1.6초', rest: 1600 },
-  { name: 'ForkJoin', icon: 'thread', note: '꼭대기에서 세 갈래, 재장전 5초', rest: 5000 },
-  { name: 'GarbageCollector', icon: 'rerun', note: '땅을 뚫고 들어가 터짐, 재장전 6초', rest: 6000 },
+  { name: 'Main', icon: 'terminal', note: '한 발', rest: 300 },
+  { name: 'ForkJoin', icon: 'thread', note: '꼭대기에서 세 갈래', rest: 600 },
+  { name: 'GarbageCollector', icon: 'rerun', note: '땅을 뚫고 들어가 터짐', rest: 600 },
+  { name: 'Rebase', icon: 'branch', note: '떨어진 자리로 내가 이동, 맞히면 자리 바꿈', rest: 1500 },
 ];
 
 /** 순서와 이름은 서버의 Task와 같다. */
 export const ITEMS = [
-  { name: 'Rerun', icon: 'rerun', note: '재장전을 바로 끝내기' },
+  { name: 'Rerun', icon: 'rerun', note: '다음 한 발이 연달아 세 번 나감' },
   { name: 'HotSwap', icon: 'wrench', note: '체력 35 회복' },
   { name: '@Override', icon: 'wind', note: '15초 동안 바람과 태풍 무시' },
   { name: 'Firewall', icon: 'shield', note: '다음에 맞는 피해 60% 막기' },
@@ -157,6 +158,9 @@ export class Game {
       case 'roster':
         this.sync(message.members, now);
         break;
+      case 'rest':
+        if (this.mine) this.mine.readyAt = message.wait.map((ms) => now + ms);
+        break;
       case 'tick':
         for (const [id, x, y, facing, angle, power] of message.moved) this.move(id, { x, y, facing, angle, power }, now);
         for (const [row, col, ch] of message.typed) this.world.type(row, col, ch);
@@ -200,7 +204,7 @@ export class Game {
       const p = known.get(next.id) || {};
       // 조준은 이미 내 화면에서 먼저 움직였다.
       if (next.id === this.me && p.id) next = { ...next, angle: p.angle, power: p.power };
-      return Object.assign(p, next, { readyAt: next.wait.map((ms) => now + ms), backAt: now + next.back, heldUntil: now + next.held });
+      return Object.assign(p, next, { readyAt: next.wait.map((ms) => now + ms), backAt: now + next.back, heldUntil: now + next.held, hopUntil: now + next.hop });
     });
   }
 

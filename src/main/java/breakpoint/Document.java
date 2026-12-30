@@ -23,7 +23,7 @@ final class Document {
     static final String[] BRANCHES = {"feature/stream-api", "refactor/early-return", "feature/nested-loops"};
 
     /** 마지막으로 바뀐 뒤 다시 채우기까지 기다리는 시간. */
-    private static final int QUIET_MILLIS = 9_000;
+    private static final int QUIET_MILLIS = 7_000;
     /** 여기부터 아래는 이어진 바닥. 위는 떠 있는 줄 묶음이다. */
     private static final int BASE = 33;
     private static final int SKY = 7;
@@ -33,7 +33,7 @@ final class Document {
     private final char[][] grid = new char[ROWS][COLS];
     /** 처음 모습. 지워진 줄은 이대로 다시 채운다. */
     private final char[][] origin = new char[ROWS][];
-    private final long[] editedAt = new long[ROWS];
+    private final long[][] editedAt = new long[ROWS][COLS];
     private final List<String> notes = new ArrayList<>();
     private final Random random;
     private final List<String> recent = new ArrayList<>();
@@ -69,13 +69,13 @@ final class Document {
                 int dx = col * CELL_W + 2 - cx, dy = row * CELL_H + 7 - cy;
                 if (dx * dx + dy * dy > r * r || grid[row][col] == ' ') continue;
                 grid[row][col] = ' ';
-                editedAt[row] = now;
+                editedAt[row][col] = now;
             }
         }
     }
 
     /**
-     * 한동안 조용한 줄을 사람이 치듯 왼쪽부터 한 글자씩 다시 채운다. 채운 것은 [줄, 칸, 글자]로 돌려준다.
+     * 지워진 지 한참 된 칸을 사람이 치듯 왼쪽부터 한 글자씩 다시 채운다. 채운 것은 [줄, 칸, 글자]로 돌려준다.
      * 서 있는 사람 위로는 채우지 않아서 아무도 갇히지 않는다.
      */
     List<Object> restore(long now, Collection<Member> members) {
@@ -84,11 +84,10 @@ final class Document {
         for (int row = 0; row < ROWS; row++) {
             for (int col = 0; col < COLS; col++) if (grid[row][col] != origin[row][col]) missing++;
         }
-        int hands = 1 + missing / 220;
+        int hands = 1 + missing / 70;
         for (int row = ROWS - 1; row >= 0 && typed.size() < hands; row--) {
-            if (editedAt[row] == 0 || now - editedAt[row] < QUIET_MILLIS) continue;
             int col = 0;
-            while (col < COLS && (grid[row][col] == origin[row][col] || covered(row, col, members))) col++;
+            while (col < COLS && (grid[row][col] == origin[row][col] || now - editedAt[row][col] < QUIET_MILLIS || covered(row, col, members))) col++;
             if (col == COLS) continue;
             grid[row][col] = origin[row][col];
             typed.add(Arrays.<Object>asList(row, col, String.valueOf(grid[row][col])));
@@ -132,10 +131,25 @@ final class Document {
         return -1;
     }
 
+    /** 닿은 곳에서 가장 가까운 설 자리. [x, y], 가까이에 없으면 null. */
+    int[] nearest(int x, int y) {
+        int[] best = null;
+        double bestGap = 48;
+        for (int at = Math.max(8, x - 40); at <= Math.min(W - 8, x + 40); at += 2) {
+            for (int from = Math.max(0, y - 40), top; (top = footing(at, from)) < H && top <= y + 48; from = top + 1) {
+                double gap = Math.hypot(at - x, top - y);
+                if (gap >= bestGap) continue;
+                bestGap = gap;
+                best = new int[] {at, top};
+            }
+        }
+        return best;
+    }
+
     /** 지금 줄에서 위(-1)나 아래(1)로 가장 가까운 북마크부터 차례로. */
     List<Integer> marksFrom(int row, int way) {
         List<Integer> next = new ArrayList<>();
-        for (int mark : marks) if ((mark - row) * way > 0) next.add(mark);
+        for (int mark : marks) if ((mark - row) * way > 1) next.add(mark);
         if (way < 0) java.util.Collections.reverse(next);
         return next;
     }

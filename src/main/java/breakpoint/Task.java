@@ -17,6 +17,9 @@ enum Task {
     static final int SUSPEND_MILLIS = 3_000;
     static final int IMMUNE_MILLIS = 10_000;
     static final int SUSPEND_REACH = 40;
+    /** 이어서 더 내는 횟수와 간격. */
+    static final int REPEATS = 2;
+    static final int REPEAT_MILLIS = 180;
     static final int LASTS_MILLIS = 15_000;
     /** 방화벽을 지나 남는 비율. */
     static final double LEAK = 0.4;

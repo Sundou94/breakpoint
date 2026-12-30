@@ -46,7 +46,13 @@ final class Member {
     boolean shield;
     /** 다음에 내는 것이 둘레를 멈춰 세운다. */
     boolean armed;
+    /** 다음에 내는 것이 몇 번 더 이어진다. */
+    boolean rerun;
+    int repeats;
+    long repeatAt;
     long suspendedUntil, immuneUntil, hopAt;
+    /** 이때까지는 남과 자리가 바뀌지 않는다. */
+    long settledUntil;
     long calmUntil, profilingUntil;
 
     Runner runner = Runner.MAIN;
@@ -72,8 +78,9 @@ final class Member {
         items.addAll(nextItems);
         spent.clear();
         hp = profile.hp;
-        shield = armed = false;
-        suspendedUntil = immuneUntil = hopAt = 0;
+        shield = armed = rerun = false;
+        repeats = 0;
+        settledUntil = suspendedUntil = immuneUntil = hopAt = 0;
         calmUntil = profilingUntil = 0;
         Arrays.fill(readyAt, 0);
         foe = null;
@@ -93,17 +100,22 @@ final class Member {
     }
 
     Json describe(long now) {
-        List<Integer> wait = new ArrayList<>();
-        for (long at : readyAt) wait.add((int) Math.max(0, at - now));
         return new Json().put("id", id).put("name", name).put("bot", worker != null)
                 .put("x", x).put("y", y).put("facing", facing).put("angle", angle).put("power", power)
                 .put("chassis", profile.ordinal()).put("hp", hp).put("maxHp", profile.hp)
                 .put("playing", playing).put("alive", alive).put("away", isAbsent())
                 .put("guard", guardUntil > now).put("back", (int) Math.max(0, restartAt - now))
-                .put("items", ordinals(items)).put("spent", ordinals(spent)).put("shield", shield).put("armed", armed)
+                .put("items", ordinals(items)).put("spent", ordinals(spent)).put("shield", shield).put("armed", armed).put("rerun", rerun)
                 .put("held", (int) Math.max(0, suspendedUntil - now)).put("hop", (int) Math.max(0, hopAt - now))
                 .put("calm", calmUntil > now).put("profiling", profilingUntil > now)
-                .put("weapon", runner.ordinal()).put("wait", wait).put("kills", kills).put("deaths", deaths);
+                .put("weapon", runner.ordinal()).put("wait", rests(now)).put("kills", kills).put("deaths", deaths);
+    }
+
+    /** 저마다 다시 낼 때까지 남은 밀리초. */
+    List<Integer> rests(long now) {
+        List<Integer> wait = new ArrayList<>();
+        for (long at : readyAt) wait.add((int) Math.max(0, at - now));
+        return wait;
     }
 
     private static List<Integer> ordinals(Collection<Task> items) {
