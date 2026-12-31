@@ -97,6 +97,17 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey || !game.room) return;
+  if (shell.dialogs.open) {
+    e.preventDefault();
+    if (!e.repeat) shell.dialogs.key(e.code);
+    return;
+  }
+  if (shell.report && /^(Enter|Digit[1-3])$/.test(e.code)) {
+    e.preventDefault();
+    if (e.code === 'Enter') shell.report = null;
+    else shell.dialogs.swap(Number(e.code[5]) - 1);
+    return;
+  }
   if (e.code === 'Enter') {
     e.preventDefault();
     shell.openTerminal();
@@ -105,9 +116,7 @@ addEventListener('keydown', (e) => {
     if (!e.repeat) press(true);
   } else if (e.code === 'KeyG') {
     if (!e.repeat) toss();
-  }
-  else if (e.code === 'KeyQ' || e.code === 'KeyE') game.send(`hop ${e.code === 'KeyQ' ? -1 : 1}`);
-  else if (/^Digit[1-4]$/.test(e.code)) game.send(`weapon ${Number(e.code[5]) - 1}`);
+  } else if (/^Digit[1-4]$/.test(e.code)) game.send(`weapon ${Number(e.code[5]) - 1}`);
   else if (/^Digit[56]$/.test(e.code)) game.send(`item ${Number(e.code[5]) - 5}`);
   else if (/^(Arrow|Key[WASD]$)/.test(e.code)) {
     e.preventDefault();
@@ -192,7 +201,7 @@ function frame() {
 // 다른 탭을 보면 그리기가 멈추므로 자리를 비운 것도 여기서 알린다.
 setInterval(() => { if (document.hidden) { release(); report(); } }, 400);
 // 끊겼다 돌아오면 서버는 자리에 있는 것으로 여긴다.
-game.on('welcome', () => { away = false; sentAim = ''; sentMove = '0 0'; pressed = false; });
+game.on('welcome', (m) => { away = m.fresh; sentAim = ''; sentMove = '0 0'; pressed = false; });
 // 새로 서면 누르고 있던 것을 다시 알린다.
 game.on('place', (e) => { if (e.id === game.me) { sentAim = ''; sentMove = ''; } });
 

@@ -17,7 +17,7 @@ final class SourceIndex {
     private static final Map<Template, List<String>> LINES = new EnumMap<>(Template.class);
 
     /** 뜻이 너무 드러나는 줄은 쓰지 않는다. */
-    private static final Pattern LOUD = Pattern.compile("(?i).*(weapon|typhoon|gale|shield|firewall|kill|death|terminate|foe|miss|spawn|armed|suspend|hop\\b|fire|grenade|rifle|bullet|shot|shoot|trigger|toss|blast|boom|damage|hurt|aim|target|enemy|stream\\(\"|pointer\\().*");
+    private static final Pattern LOUD = Pattern.compile("(?i).*(weapon|typhoon|gale|shield|firewall|kill|death|terminate|foe|miss|spawn|armed|suspend|hop\\b|fire|grenade|rifle|bullet|shot|shoot|trigger|toss|blast|boom|damage|hurt|aim|target|enemy|sniper|radar|team|ally|allies|hostile|squad|revive|stream\\(\"|pointer\\().*");
 
     static {
         for (Template each : Template.values()) {

@@ -3,7 +3,8 @@ package breakpoint;
 /** 길에 놓인 것 하나. 지나가면 줍는다. */
 final class Coin {
 
-    enum Kind { GOLD, ROUNDS, POINTER, COLLECTOR }
+    /** 마지막 것은 주우면 둘레 상대의 자리를 몇 번 보여 준다. 보여 주는 일은 주운 사람의 화면이 한다. */
+    enum Kind { GOLD, ROUNDS, POINTER, COLLECTOR, RADAR }
 
     /** 이만큼 가까우면 줍는다. */
     static final double REACH = 7;

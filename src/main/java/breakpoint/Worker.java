@@ -97,7 +97,7 @@ final class Worker {
     private static Member nearest(Member self, List<Member> members) {
         Member best = null;
         for (Member p : members) {
-            if (p == self || !p.alive) continue;
+            if (self.sides(p) || !p.alive) continue;
             if (best == null || Math.hypot(p.x - self.x, p.y - self.y) < Math.hypot(best.x - self.x, best.y - self.y)) best = p;
         }
         return best;

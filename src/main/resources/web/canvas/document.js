@@ -9,7 +9,6 @@ export class World {
     this.branch = message.branch;
     this.file = message.file;
     this.firstLine = message.firstLine;
-    this.marks = new Set(message.marks);
     this.rows = message.rows.map((row) => [...row]);
     this.cols = this.rows[0].length;
     this.w = this.cols * CELL_W;

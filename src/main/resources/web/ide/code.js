@@ -17,6 +17,8 @@ const OTHERS = {
     [CODE.comment, CODE.string, CODE.constant, CODE.number, CODE.call, CODE.keyword, CODE.text]],
   yml: [/(#[^\n]*)|([\w.-]+)(?=:(?:\s|$))|("[^"\n]*")|\b(true|false|on|off|null)\b|(\b\d[\w.]*\b)|([\w./:-]+)|(\s+|[\s\S])/g,
     [CODE.comment, CODE.keyword, CODE.string, CODE.keyword, CODE.number, CODE.string, CODE.text]],
+  py: [/(#[^\n]*)|((?:\bf)?"(?:\\.|[^"\\\n])*")|(@\w+)|\b(and|as|assert|break|class|continue|def|elif|else|except|False|finally|for|from|if|import|in|is|lambda|None|not|or|pass|raise|return|True|try|while|with|yield)\b|(\bself\b)|(\b\d+\b)|(\w+)(?=\()|(<{7} \S+|={7,}|>{7} \S+)|(\w+|\s+|[\s\S])/g,
+    [CODE.comment, CODE.string, CODE.meta, CODE.keyword, '#94558d', CODE.number, CODE.call, '#8f8f94', CODE.text]],
   log: [/(\b\d\d:\d\d:\d\d\.\d+)|\b(INFO|DEBUG)\b|\b(WARN)\b|\b(ERROR|Caused by|[\w.]*Exception)\b|(\[exec-\d\])|(\b(?:[a-z]\.)+[\w.]+)|(\b\d+\b)|([\w-]+|\s+|[\s\S])/g,
     [CODE.comment, '#5fad65', '#d6ae58', '#db5c5c', '#6f737a', '#4f8a8b', CODE.number, CODE.text]],
 };

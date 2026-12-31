@@ -1,7 +1,5 @@
-import { ITEMS, LOOT, WEAPONS } from '../client.js';
-import { CODE } from '../ide/code.js';
+import { gear, ITEMS, LOOT } from '../client.js';
 import { drawLoot, drawPerson, tint } from './marks.js';
-import { WeatherFx } from './ambient.js';
 import { CELL_H, CELL_W, World } from './document.js';
 
 /**
@@ -12,12 +10,11 @@ import { CELL_H, CELL_W, World } from './document.js';
 
 const SCALE = 2;
 const GUTTER = 62;
-/** 서버의 HOP_MILLIS와 같다. */
-const HOP_MILLIS = 3000;
 const LINE = CELL_H * SCALE;
 const CELL = CELL_W * SCALE;
-/** 안개가 꼈을 때 보이는 거리. */
-const FOG_SIGHT = 90;
+/** 레이더: 원이 퍼지는 횟수, 간격, 끝까지 퍼지는 시간과 거리, 찾은 자리가 남는 시간. */
+const SWEEP = { times: 3, every: 1700, lasts: 1500, reach: 760, stays: 1600 };
+const RADAR = 4;
 const BLAST = 22;
 const FONT = '13px "JetBrains Mono", D2Coding, Consolas, "Malgun Gothic", Pretendard, monospace';
 const SMALL = '12px Inter, Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
@@ -31,7 +28,6 @@ const swing = (from, to) => ((((to - from) % 360) + 540) % 360) - 180;
 export class Field {
   constructor(game) {
     this.game = game;
-    this.sky = new WeatherFx();
     this.views = new Map();
     this.cam = { x: 0, y: 0 };
     this.view = { w: 1050, h: 580 };
@@ -39,6 +35,9 @@ export class Field {
     this.bits = [];
     this.dust = [];
     this.flashes = [];
+    /** 퍼지는 중인 원과, 찾아낸 자리. */
+    this.sweeps = [];
+    this.blips = [];
     this.glide = null;
     /** 새 자리에 선 다음에 붙일 말. */
     this.pending = new Map();
@@ -67,6 +66,8 @@ export class Field {
     this.bits = [];
     this.dust = [];
     this.flashes = [];
+    this.sweeps = [];
+    this.blips = [];
     this.cam = { x: 0, y: 0 };
   }
 
@@ -103,9 +104,24 @@ export class Field {
     this.hurt(e.hits);
   }
 
+  /**
+   * 황금똥을 먹은 자리에서는 금빛 점이 잠깐 튄다. 벽에 가려 안 보이던 상대도 이 점은 볼 수 있어 대강의 자리가 드러난다.
+   * 사람은 그리지 않고, 놓여 있던 자리에 한 번만 튀므로 그 뒤 어디로 갔는지는 알 수 없다.
+   */
+  sparkle({ x, y }) {
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + rand(-0.2, 0.2), speed = rand(0.35, 1.1);
+      this.puff({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, life: rand(30, 58), drag: 0.94, color: i % 3 ? '#c79f45' : '#ecd08a', size: 2 });
+    }
+  }
+
   onTake(e) {
+    for (const spot of e.spots || []) if (!spot.kind) this.sparkle(spot);
     const kind = e.kinds[e.kinds.length - 1];
     this.jot(e.id, LOOT[kind]);
+    if (e.id !== this.game.me || !e.kinds.includes(RADAR)) return;
+    this.sweeps = Array.from({ length: SWEEP.times }, (_, i) => ({ at: this.clock + i * SWEEP.every, found: new Set() }));
+    this.game.log('info', 'find usages: scanning');
   }
 
   /** 잇달아 맞으면 줄 끝의 숫자가 늘어난다. */
@@ -157,8 +173,8 @@ export class Field {
   }
 
   step(now) {
-    const { game, world } = this, here = new Set();
-    this.sky.step(game, world);
+    const { game } = this, here = new Set();
+    this.scan();
     for (const p of game.players) {
       if (!p.playing) continue;
       here.add(p.id);
@@ -178,6 +194,27 @@ export class Field {
     this.dust = this.dust.filter((d) => d.age < d.life);
     this.flashes = this.flashes.filter((f) => now - f.at < 700);
     if (now > this.grabbedUntil) this.scroll();
+  }
+
+  /** 원이 상대를 지나가는 순간 그 자리를 적어 둔다. 그 뒤로 움직인 것은 다음 원이 올 때까지 모른다. */
+  scan() {
+    const { game, clock } = this, mine = this.views.get(game.me);
+    this.sweeps = this.sweeps.filter((s) => clock - s.at < SWEEP.lasts);
+    this.blips = this.blips.filter((b) => clock - b.at < SWEEP.stays);
+    if (!mine) return;
+    for (const s of this.sweeps) {
+      const r = this.radius(s);
+      for (const p of game.players) {
+        if (r <= 0 || !p.alive || game.friendly(p) || s.found.has(p.id) || Math.hypot(p.x - mine.x, p.y - mine.y) > r) continue;
+        s.found.add(p.id);
+        this.blips = this.blips.filter((b) => b.id !== p.id);
+        this.blips.push({ id: p.id, x: p.x, y: p.y, at: clock });
+      }
+    }
+  }
+
+  radius(sweep) {
+    return clamp((this.clock - sweep.at) / SWEEP.lasts, 0, 1) * SWEEP.reach;
   }
 
   follow(p) {
@@ -200,9 +237,8 @@ export class Field {
   /** 벽 뒤에 있는 상대는 보이지 않는다. 몸의 양쪽 끝까지 살펴 모서리에서 깜빡이지 않게 한다. */
   sees(p, v) {
     const { game, world } = this, me = game.mine, mine = this.views.get(game.me);
-    if (p === me || !mine || !me.playing || me.profilingUntil > this.clock) return true;
+    if (game.friendly(p) || !mine || !me.playing || me.profilingUntil > this.clock) return true;
     const dx = v.x - mine.x, dy = v.y - mine.y, gap = Math.hypot(dx, dy) || 1;
-    if (game.weather === 'FOG' && gap > FOG_SIGHT) return false;
     return [0, 3.5, -3.5].some((off) => world.isOpen(mine.x, mine.y, v.x - (dy / gap) * off, v.y + (dx / gap) * off));
   }
 
@@ -283,7 +319,7 @@ export class Field {
       ctx.fillRect(area.x, toY(caret * CELL_H), area.w, LINE);
     }
     for (const f of this.flashes) this.mark(ctx, f, toX, toY);
-    if (mine && me?.alive) {
+    if (mine && me?.alive && !this.blinks(me)) {
       ctx.fillStyle = this.clock - (mine.hurtAt ?? -9999) < 220 ? '#5a3a3a' : '#343843';
       ctx.beginPath();
       ctx.roundRect(toX(mine.x) - 11, toY(mine.y) - 11, 22, 22, 3);
@@ -291,7 +327,7 @@ export class Field {
     }
     ctx.font = FONT;
     world.draw(ctx, toX(0), toY(0), CELL, LINE, from, to);
-    this.sky.draw(ctx, game, world, toX, toY);
+    this.radar(ctx, area, toX, toY);
     this.loot(ctx, toX, toY);
     if (game.free) this.aim(ctx, toX, toY);
     this.people(ctx, toX, toY);
@@ -299,6 +335,46 @@ export class Field {
     this.scraps(ctx, toX, toY);
     this.authors(ctx, toX, toY);
     this.gutter(ctx, area, from, to, caret, toY);
+  }
+
+  /** 막 선 사람은 3초 동안 깜빡인다. 그동안은 맞지 않는다. */
+  blinks(p) {
+    return p.guardUntil > this.clock && this.clock % 300 < 150;
+  }
+
+  /** 점으로 된 옅은 원이 나를 가운데 두고 퍼진다. 찾은 자리에는 찾기 결과 같은 네모가 남았다가 사라진다. */
+  radar(ctx, area, toX, toY) {
+    const mine = this.views.get(this.game.me);
+    if (!mine) return;
+    ctx.fillStyle = '#7a7e85';
+    for (const sweep of this.sweeps) {
+      const r = this.radius(sweep), dots = Math.round(r * 0.9);
+      if (r < 6) continue;
+      ctx.globalAlpha = 0.75 * (1 - r / SWEEP.reach) + 0.12;
+      for (let i = 0; i < dots; i++) {
+        const a = (i / dots) * Math.PI * 2;
+        ctx.fillRect(Math.round(toX(mine.x + Math.cos(a) * r)), Math.round(toY(mine.y + Math.sin(a) * r)), 2, 2);
+      }
+    }
+    for (const b of this.blips) {
+      const t = 1 - (this.clock - b.at) / SWEEP.stays, left = area.x + GUTTER + 12, right = area.x + area.w - 26, low = area.y + area.h - 22;
+      const x = toX(b.x), y = toY(b.y), px = clamp(x, left, right), py = clamp(y, area.y + 14, low);
+      ctx.globalAlpha = Math.min(1, t * 1.6);
+      ctx.strokeStyle = ctx.fillStyle = '#c9a26d';
+      ctx.lineWidth = 1;
+      if (px === x && py === y) {
+        ctx.strokeRect(Math.round(x) - 10.5, Math.round(y) - 10.5, 21, 21);
+        ctx.fillRect(Math.round(x) - 2, Math.round(y) - 2, 4, 4);
+      } else this.arrow(ctx, px, py, Math.atan2(y - py, x - px));
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** 화면 밖에 있는 쪽을 가리키는 작은 세모. */
+  arrow(ctx, x, y, a) {
+    ctx.beginPath();
+    for (const [far, turn] of [[8, 0], [6, 2.4], [6, -2.4]]) ctx.lineTo(x + Math.cos(a + turn) * far, y + Math.sin(a + turn) * far);
+    ctx.fill();
   }
 
   /** 터진 자리의 칸이 찾기 결과처럼 잠깐 칠해졌다가 사라진다. */
@@ -335,7 +411,7 @@ export class Field {
         continue;
       }
       if (s.stuck) continue;
-      const speed = Math.hypot(s.vx, s.vy), tail = Math.min(s.age * speed, s.kind === 1 ? 26 : s.kind === 3 ? 4 : 8);
+      const speed = Math.hypot(s.vx, s.vy), tail = Math.min(s.age * speed, s.kind === 1 ? 26 + (speed > 12 ? 30 : 0) : s.kind === 3 ? 4 : 8);
       ctx.lineWidth = (s.kind === 1 ? 1.4 : 1.2) + s.gold / 14;
       ctx.globalAlpha = 0.85;
       ctx.beginPath();
@@ -388,17 +464,18 @@ export class Field {
     for (const p of game.players) {
       const v = this.views.get(p.id);
       if (!p.playing || !v || v.shown <= 0) continue;
+      if (p.alive && this.blinks(p)) continue;
       const own = p.id === game.me, a = (v.angle * Math.PI) / 180, back = v.recoil * 0.9, x = toX(v.x - Math.cos(a) * back), y = toY(v.y - Math.sin(a) * back);
       ctx.globalAlpha = p.alive ? v.shown : v.shown * 0.7;
       drawPerson(ctx, x, y, {
-        chassis: p.chassis, weapon: p.weapon, angle: v.angle, walk: v.walk, moving: p.alive && v.still < 4, color: !p.alive ? '#565b64' : own ? '#eceef2' : '#a9b7c6',
+        chassis: p.chassis, weapon: p.weapon, angle: v.angle, walk: v.walk, moving: p.alive && v.still < 4, color: !p.alive ? '#565b64' : own ? '#eceef2' : !p.team ? '#a9b7c6' : game.friendly(p) ? '#7fb0dc' : '#d69a80',
       });
       if (v.recoil > 0.6 && p.alive && p.weapon < 2) {
         ctx.fillStyle = tint(p.gold);
-        const end = p.weapon ? 16 : 13, side = 2.4;
+        const end = p.weapon ? (p.chassis ? 16 : 18) : 13, side = 2.4;
         ctx.fillRect(Math.round(x + Math.cos(a) * end - Math.sin(a) * side) - 1, Math.round(y + Math.sin(a) * end + Math.cos(a) * side) - 1, 3, 3);
       }
-      if ((p.shield || p.guard) && p.alive) {
+      if (p.shield && p.alive) {
         ctx.strokeStyle = '#6f737a';
         ctx.lineWidth = 1;
         ctx.strokeRect(Math.round(toX(v.x)) - 11.5, Math.round(toY(v.y)) - 11.5, 23, 23);
@@ -416,8 +493,8 @@ export class Field {
   aim(ctx, toX, toY) {
     const { game, world } = this, p = game.mine, v = this.views.get(p.id);
     if (!v) return;
-    const a = (p.angle * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a), { reach } = WEAPONS[p.weapon], lob = p.weapon === 2;
-    const far = lob ? clamp(p.aimed || 60, 12, reach * (p.chassis === 3 ? 1.4 : 1)) : world.reach(v.x, v.y, a, Math.min(reach, p.weapon ? 400 : 90));
+    const a = (p.angle * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a), { reach } = gear(p.chassis, p.weapon), lob = p.weapon === 2;
+    const far = lob ? clamp(p.aimed || 60, 12, reach) : world.reach(v.x, v.y, a, Math.min(reach, p.weapon ? 760 : 90));
     ctx.fillStyle = '#6f737a';
     for (let d = 11; d < far - 1; d += 7) ctx.fillRect(Math.round(toX(v.x + dx * d)), Math.round(toY(v.y + dy * d)), 2, 2);
     if (lob) this.ring(ctx, toX(v.x + dx * far), toY(v.y + dy * far), BLAST * SCALE, p.rounds[2] ? 0.7 : 0.25);
@@ -441,7 +518,7 @@ export class Field {
       if (chat && now - chat.at < 6000) text += ` · ${chat.text}`;
       const row = this.rowOf(v);
       if (!rows.has(row)) rows.set(row, []);
-      rows.get(row).push({ text, fresh, x: v.x, gold: p.gold });
+      rows.get(row).push({ text, fresh, x: v.x, gold: p.gold, color: !p.team || p.id === game.me ? null : game.friendly(p) ? '#5f83a3' : '#a0745f' });
     }
     ctx.textBaseline = 'middle';
     for (const [row, list] of rows) {
@@ -459,7 +536,7 @@ export class Field {
       }
       for (const l of list) {
         ctx.font = SMALL;
-        ctx.fillStyle = l.fresh ? '#9a9ea6' : '#6a6e75';
+        ctx.fillStyle = l.color || (l.fresh ? '#9a9ea6' : '#6a6e75');
         ctx.fillText(l.text, x, y);
         x += ctx.measureText(l.text).width + 8;
         if (l.gold) {
@@ -473,18 +550,10 @@ export class Field {
     }
   }
 
-  ribbon(ctx, x, y, color) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    for (const [dx, dy] of [[0, 0], [7, 0], [7, 10], [3.5, 7], [0, 10]]) ctx.lineTo(x + dx, y + dy);
-    ctx.fill();
-  }
-
   gutter(ctx, area, from, to, caret, toY) {
-    const { game, world, sky } = this, now = performance.now();
+    const { game, world } = this, now = performance.now();
     // 멈춰 선 사람의 줄에는 진짜 중단점처럼 붉은 점이 붙는다.
     const held = new Set(game.players.filter((p) => p.alive && p.heldUntil > now && this.views.get(p.id)?.shown > 0.3).map((p) => this.rowOf(this.views.get(p.id))));
-    const full = clamp(1 - ((game.mine?.hopUntil || 0) - now) / HOP_MILLIS, 0, 1);
     ctx.fillStyle = '#1e1f22';
     ctx.fillRect(area.x, area.y, GUTTER - 6, area.h);
     ctx.font = FONT;
@@ -503,16 +572,6 @@ export class Field {
         ctx.arc(area.x + GUTTER - 27, y, 5, 0, 7);
         ctx.fill();
       } else ctx.fillText(String(row + world.firstLine), area.x + GUTTER - 20, y + 0.5);
-      if (world.marks.has(row)) {
-        this.ribbon(ctx, area.x + 6, y - 5, '#43474e');
-        // 옮긴 뒤에는 비었다가 다시 쓸 수 있을 때까지 아래에서부터 차오른다.
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(area.x + 6, y + 5 - 10 * full, 7, 10 * full);
-        ctx.clip();
-        this.ribbon(ctx, area.x + 6, y - 5, '#8a8f98');
-        ctx.restore();
-      }
       if (world.changed.has(row)) {
         ctx.fillStyle = '#4a6a8f';
         ctx.fillRect(area.x + GUTTER - 9, y - LINE / 2, 3, LINE);
@@ -521,13 +580,5 @@ export class Field {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#313438';
     ctx.fillRect(area.x + GUTTER - 6, area.y, 1, area.h);
-    // 재귀 호출 표시가 붙은 줄이 태풍의 눈 높이다.
-    if (sky.level.TYPHOON > 0.5) {
-      ctx.strokeStyle = CODE.comment;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(area.x + GUTTER - 14, toY((Math.floor(sky.eye.y / CELL_H) + 0.5) * CELL_H), 3, 0.6, 5.6);
-      ctx.stroke();
-    }
   }
 }

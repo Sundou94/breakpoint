@@ -82,12 +82,12 @@ export class Welcome {
     ui.rect(18, 20, 32, 32, '#4e6a8f', 7);
     ui.text('B', 29, 36, '#dfe1e5', FONT.title);
     ui.text('breakpoint', 62, 29, C.text, FONT.bold);
-    ui.text('0.7', 62, 46, C.faint, FONT.small);
+    ui.text('0.8', 62, 46, C.faint, FONT.small);
     ui.rect(10, 74, w - 20, 30, C.select, 5);
     ui.text('Projects', 22, 89);
     if (ui.over(10, 106, w - 20, 30)) ui.rect(10, 106, w - 20, 30, '#323438', 5);
     ui.text('Customize', 22, 121);
-    ui.hit(10, 106, w - 20, 30, { cursor: 'pointer', tip: '직업과 아이템 고르기', onClick: () => { this.take(); this.dialogs.edit(); } });
+    ui.hit(10, 106, w - 20, 30, { cursor: 'pointer', tip: '직업과 아이템 미리 고르기', onClick: () => { this.take(); this.dialogs.edit(); } });
   }
 
   header(left, right, now) {
@@ -117,7 +117,7 @@ export class Welcome {
       ui.rect(x + 12, top + 10, 32, 32, HUES[parseInt(room.id, 36) % HUES.length], 6);
       const letter = [...room.title][0].toUpperCase();
       ui.text(letter, x + 28 - ui.measure(letter, FONT.title) / 2, top + 26, '#dfe1e5', FONT.title);
-      const info = `${room.people}명 · 라운드 ${room.round}`, room2 = w - 84 - ui.measure(info, FONT.small);
+      const info = `${map?.teams ? '팀전 · ' : ''}${room.people}명 · 라운드 ${room.round}`, room2 = w - 84 - ui.measure(info, FONT.small);
       ui.text(room.title, x + 58, top + 18, C.text, FONT.bold, room2);
       ui.text(`~/projects/${map?.title || ''}`, x + 58, top + 36, C.faint, FONT.small, room2);
       ui.text(info, x + w - 16 - ui.measure(info, FONT.small), top + 26, C.soft, FONT.small);
@@ -129,13 +129,19 @@ export class Welcome {
   wizard(w, h, now) {
     const { ui, input, game, dialogs } = this, dw = Math.min(800, w - 24), dh = Math.min(520, h - 16), side = 210;
     const { x, y } = dialogs.window('New Project', w, h, dw, dh);
-    ui.text('Templates', x + 18, y + 60, C.faint, FONT.small);
+    let top = y + 40;
     game.templates.forEach((map, i) => {
-      const top = y + 74 + i * 34, on = this.picked === i;
-      if (on || ui.over(x + 10, top, side - 20, 32)) ui.rect(x + 10, top, side - 20, 32, on ? C.select : '#323438', 5);
-      ui.badge(map.file, x + 20, top + 8);
-      ui.text(map.title, x + 46, top + 16, C.text, on ? FONT.bold : FONT.ui, side - 66);
-      ui.hit(x + 10, top, side - 20, 32, { cursor: 'pointer', onClick: () => { this.picked = i; } });
+      // 개인전 지도가 먼저 오고, 팀전 지도는 제목을 달아 아래에 둔다.
+      if (!i || map.teams !== game.templates[i - 1].teams) {
+        ui.text(map.teams ? '팀전' : '개인전', x + 18, top + 20, C.faint, FONT.small);
+        top += 34;
+      }
+      const row = top, on = this.picked === i;
+      top += 34;
+      if (on || ui.over(x + 10, row, side - 20, 32)) ui.rect(x + 10, row, side - 20, 32, on ? C.select : '#323438', 5);
+      ui.badge(map.file, x + 20, row + 8);
+      ui.text(map.title, x + 46, row + 16, C.text, on ? FONT.bold : FONT.ui, side - 66);
+      ui.hit(x + 10, row, side - 20, 32, { cursor: 'pointer', onClick: () => { this.picked = i; } });
     });
     ui.rect(x + side, y + 40, 1, dh - 40, C.line);
     const left = x + side + 24, wide = dw - side - 48, field = left + 76, map = game.templates[this.picked], on = input.is('title');

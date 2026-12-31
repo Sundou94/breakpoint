@@ -22,6 +22,7 @@ final class PathResolver {
         final int id;
         final Member origin;
         final Runner runner;
+        final Gear gear;
         /** 떠날 때 들고 있던 금의 수. 색과 세기가 여기서 나온다. */
         final int gold;
         double x, y, vx, vy, left;
@@ -34,10 +35,11 @@ final class PathResolver {
             this.id = id;
             this.origin = origin;
             this.runner = runner;
+            this.gear = origin.profile.gear(runner);
             this.gold = origin.gold;
             this.x = x;
             this.y = y;
-            this.left = runner.reach;
+            this.left = gear.reach;
         }
     }
 
@@ -53,7 +55,7 @@ final class PathResolver {
         this.members = members;
     }
 
-    boolean launch(Member p, Runner runner, Environment.Air air, long now) {
+    boolean launch(Member p, Runner runner, long now) {
         if (traces.stream().filter(trace -> trace.origin == p).count() >= MAX_FLYING) return false;
         Trace trace = new Trace(nextId++, p, runner, p.x, p.y);
         if (runner != Runner.REBASE) {
@@ -62,17 +64,16 @@ final class PathResolver {
         }
         double rad = Math.toRadians(p.angle + (runner == Runner.STREAM ? random.nextGaussian() * SPREAD : 0));
         if (runner == Runner.COLLECTOR) {
-            double reach = Math.max(12, Math.min(p.distance, runner.reach * p.profile.reach));
+            double reach = Math.max(12, Math.min(p.distance, trace.gear.reach));
             trace.fly = (int) (300 + reach * 3);
-            double[] spot = air.settle(p.x + Math.cos(rad) * reach, p.y + Math.sin(rad) * reach, trace.fly);
-            trace.x = spot[0];
-            trace.y = spot[1];
+            trace.x = Math.max(4, Math.min(Document.W - 4, p.x + Math.cos(rad) * reach));
+            trace.y = Math.max(4, Math.min(Document.H - 4, p.y + Math.sin(rad) * reach));
             trace.dueAt = now + trace.fly + FUSE_MILLIS;
             events.add(Json.of("toss").put("id", trace.id).put("by", p.id).put("gold", trace.gold).put("x", p.x).put("y", p.y)
-                    .put("toX", trace.x).put("toY", trace.y).put("fly", trace.fly).put("fuse", FUSE_MILLIS).put("r", air.radius()));
+                    .put("toX", trace.x).put("toY", trace.y).put("fly", trace.fly).put("fuse", FUSE_MILLIS).put("r", Runner.RADIUS));
         } else {
-            trace.vx = Math.cos(rad) * runner.speed;
-            trace.vy = Math.sin(rad) * runner.speed;
+            trace.vx = Math.cos(rad) * trace.gear.speed;
+            trace.vy = Math.sin(rad) * trace.gear.speed;
             events.add(Json.of("shot").put("id", trace.id).put("by", p.id).put("kind", runner.ordinal()).put("gold", trace.gold).put("x", p.x).put("y", p.y)
                     .put("vx", (int) Math.round(trace.vx * 10_000)).put("vy", (int) Math.round(trace.vy * 10_000)));
         }
@@ -81,10 +82,10 @@ final class PathResolver {
     }
 
     /** 1/60초만큼. */
-    void step(Environment.Air air, long now) {
+    void step(long now) {
         for (Trace trace : new ArrayList<>(traces)) {
             if (trace.runner == Runner.COLLECTOR) {
-                if (now >= trace.dueAt) collapse(trace, air.radius(), now);
+                if (now >= trace.dueAt) collapse(trace, Runner.RADIUS, now);
             } else advance(trace, now);
         }
         traces.removeIf(trace -> trace.done);
@@ -92,11 +93,11 @@ final class PathResolver {
 
     /** 잘게 나눠 움직인다. 벽이나 사람에 닿거나 끝까지 가면 끝난다. */
     private void advance(Trace trace, long now) {
-        int parts = (int) Math.ceil(trace.runner.speed / 1.5);
+        int parts = (int) Math.ceil(trace.gear.speed / 1.5);
         for (int i = 0; i < parts; i++) {
             double x = trace.x + trace.vx / parts, y = trace.y + trace.vy / parts;
             Member met = touching(trace, x, y);
-            trace.left -= trace.runner.speed / parts;
+            trace.left -= trace.gear.speed / parts;
             if (met == null && trace.left > 0 && !document.solid(x, y)) {
                 trace.x = x;
                 trace.y = y;
@@ -107,9 +108,10 @@ final class PathResolver {
         }
     }
 
+    /** 우리 편은 그대로 지나간다. */
     private Member touching(Trace trace, double x, double y) {
         for (Member p : members) {
-            if (p.alive && p != trace.origin && Math.hypot(p.x - x, p.y - y) < TOUCH) return p;
+            if (p.alive && !trace.origin.sides(p) && Math.hypot(p.x - x, p.y - y) < TOUCH) return p;
         }
         return null;
     }
@@ -118,7 +120,7 @@ final class PathResolver {
         trace.done = true;
         List<Json> hits = new ArrayList<>();
         if (trace.runner == Runner.REBASE) rebase(trace, met, now);
-        else if (met != null) hurt(met, trace, trace.runner.cost, hits, now);
+        else if (met != null) hurt(met, trace, trace.gear.cost, hits, now);
         events.add(Json.of("end").put("id", trace.id).put("by", trace.origin.id).put("x", trace.x).put("y", trace.y)
                 .put("met", met != null).put("hits", hits).put("held", hold(trace, now)));
     }
@@ -130,11 +132,12 @@ final class PathResolver {
 
     private void hurt(Member p, Trace trace, double base, List<Json> hits, long now) {
         if (p != trace.origin) {
+            if (trace.origin.sides(p)) return;
             p.foe = trace.origin;
             p.foeAt = now;
         }
         if (p.guardUntil > now) return;
-        int cost = (int) Math.round(base * trace.origin.profile.force * worth(trace.gold)), kept = Math.min(p.shield, cost);
+        int cost = (int) Math.round(base * worth(trace.gold)), kept = Math.min(p.shield, cost);
         p.shield -= kept;
         cost = Math.min(cost - kept, p.hp);
         p.hp -= cost;
@@ -147,7 +150,7 @@ final class PathResolver {
         if (!trace.suspend) return held;
         for (Member p : members) {
             boolean near = Math.hypot(p.x - trace.x, p.y - trace.y) <= Task.SUSPEND_REACH;
-            if (!p.alive || p == trace.origin || !near || p.guardUntil > now || p.immuneUntil > now) continue;
+            if (!p.alive || trace.origin.sides(p) || !near || p.guardUntil > now || p.immuneUntil > now) continue;
             p.suspendedUntil = now + Task.SUSPEND_MILLIS;
             p.immuneUntil = p.suspendedUntil + Task.IMMUNE_MILLIS;
             held.add(p.id);
@@ -187,7 +190,7 @@ final class PathResolver {
         double reach = r + 6;
         for (Member p : members) {
             double distance = Math.hypot(p.x - trace.x, p.y - trace.y);
-            if (p.alive && distance <= reach) hurt(p, trace, trace.runner.cost * (1 - Math.max(0, distance - 5) / reach * .75), hits, now);
+            if (p.alive && distance <= reach) hurt(p, trace, trace.gear.cost * (1 - Math.max(0, distance - 5) / reach * .75), hits, now);
         }
         int cx = (int) trace.x, cy = (int) trace.y;
         document.carve(cx, cy, r, now);

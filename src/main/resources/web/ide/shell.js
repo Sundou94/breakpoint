@@ -1,4 +1,5 @@
-import { ITEMS, WEAPONS, WEATHER } from '../client.js';
+import { gear, ITEMS, TEAMS, WEAPONS } from '../client.js';
+import { CHASSIS } from '../canvas/marks.js';
 import { Dialogs } from './dialogs.js';
 import { C, FONT } from './ui.js';
 import { Welcome } from './welcome.js';
@@ -6,7 +7,7 @@ import { Welcome } from './welcome.js';
 /**
  * IDE 껍데기. 게임 기능은 모두 원래 IDE에 있을 법한 자리에 넣는다.
  *   실행 구성 = 무기, 실행 = 발사, 디버그 스레드 = 접속한 사람, 변수 = 조준과 체력, Gradle 작업 = 순위,
- *   실행 전 작업(Before launch) = 아이템, 환경 변수 = 날씨, 빌드 진행 막대 = 라운드, 검사 결과 = 내 황금똥과 킬뎃, 터미널 = 채팅
+ *   실행 전 작업(Before launch) = 아이템, 빌드 진행 막대 = 라운드, 빌드 결과 창 = 최종 기록, 검사 결과 = 내 황금똥과 킬뎃, 터미널 = 채팅
  */
 
 /** 방에 들어가기 전에 숨기면 보이는 파일. 들어간 뒤에는 지도의 파일이 전장이다. */
@@ -21,7 +22,7 @@ const TOOLS = [
 const TASKS = ['assemble', 'build', 'buildDependents', 'buildNeeded', 'classes', 'clean', 'jar', 'testClasses'];
 /** 옆에 늘 보이는 단축키. */
 const KEYS = [
-  ['이동', 'W A S D'], ['조준', '마우스'], ['발사', '클릭, 누르면 연사'], ['수류탄', '우클릭, G'], ['북마크 위, 아래', 'Q  E'],
+  ['이동', 'W A S D'], ['조준', '마우스'], ['발사', '클릭, 누르면 연사'], ['수류탄', '우클릭, G'],
   ['무기', '1  2  3  4'], ['아이템', '5  6'], ['채팅', 'Enter'], ['숨기기', 'Esc'],
 ];
 /** 숨긴 동안 같은 자리에 보이는 것. */
@@ -44,25 +45,27 @@ export class Shell {
     this.right = 'gradle';
     this.unread = 0;
     this.history = [];
+    /** 가운데에 띄워 둔 라운드 결과. 닫거나 다음 라운드가 시작되면 null. */
+    this.report = null;
     this.dialogs = new Dialogs(ui, game, input);
     this.welcome = new Welcome(ui, game, input, this.dialogs);
     game.on('terrain', (m) => this.settle(m.file));
     game.on('leave', () => {
       this.settle(HOME);
-      this.popup = null;
+      this.popup = this.report = null;
+      this.dialogs.choosing = false;
       this.history = [];
       this.unread = 0;
       this.actions.release();
       this.dialogs.close();
       this.input.close();
     });
-    game.on('weather', (m) => {
-      const [title, name, note] = WEATHER[m.weather];
-      this.history = [...this.history.slice(-14), { title: `WEATHER=${title}`, body: `${name}. ${note}`, icon: 'wind', color: C.soft }];
-    });
     game.on('finish', (m) => {
-      this.history = [...this.history.slice(-14), { title: `Build #${m.round} finished`, body: `${m.name} 승리. 황금똥 ${m.gold}, 킬 ${m.kills}`, icon: 'check', color: C.green }];
+      this.history = [...this.history.slice(-14), { title: `Build #${m.round} finished`, body: `${m.team ? `${TEAMS[m.team]} 팀` : m.name} ${m.decided ? '최종 승리' : '라운드 승리'}`, icon: 'check', color: C.green }];
+      this.report = m;
     });
+    game.on('round', (m) => { if (!m.next) this.report = null; });
+    game.on('welcome', (m) => { if (m.fresh && !this.dialogs.open) this.dialogs.choose(); if (this.hidden) this.dialogs.close(); });
     game.on('chat', () => { if (!this.tool) this.unread++; });
   }
 
@@ -90,7 +93,10 @@ export class Shell {
       this.input.close();
       this.welcome.making = false;
       this.scroll.set(this.arena, this.field.topRow() * 22);
-    } else this.tab = this.arena;
+    } else {
+      this.tab = this.arena;
+      if (this.dialogs.choosing) this.dialogs.choose();
+    }
   }
 
   get inArena() {
@@ -152,7 +158,7 @@ export class Shell {
     if (rightW && !treeW) this.keys(w - STRIPE - rightW, low, rightW);
     if (toolH) this.toolWindow(STRIPE, h - STATUS - toolH, w - STRIPE * 2, toolH, now);
     this.statusBar(w, h, now);
-    if (this.inArena) this.balloon(editor, now);
+    if (!this.hidden && this.report) this.results(editor, now);
     if (this.popup === 'config') this.configPopup(w);
     if (this.popup === 'project') this.projectPopup();
     if (!this.hidden && this.dialogs.open) this.dialogs.draw(w, h, now);
@@ -184,7 +190,7 @@ export class Shell {
       this.quietButtons(right);
       return;
     }
-    ui.iconButton('bug', right, 6, 28, { tip: 'Debug: 연습 상대 부르기 (1, 3, 없음)', color: C.green, onClick: () => game.send('pool') });
+    ui.iconButton('bug', right, 6, 28, { tip: 'Debug: 연습 상대 부르기 (1, 3, 7, 없음)', color: C.green, onClick: () => game.send('pool') });
     right -= 32;
     ui.iconButton('run', right, 6, 28, { tip: 'Run (Space): 누르고 있으면 이어서 쏨', color: C.green, disabled: !game.free, onDown: () => this.actions.press(true) });
     right -= 30;
@@ -201,7 +207,7 @@ export class Shell {
     for (let i = WEAPONS.length - 1; i >= 0; i--) {
       if (!all && i !== picked) continue;
       // 이름 뒤 숫자는 줄 번호를 붙인 주소처럼 보이는 남은 총알이다.
-      const weapon = WEAPONS[i], on = i === picked, left = me ? me.rounds[i] : 0, busy = !left || (me && weapon.rest >= 1000 && me.readyAt[i] > now);
+      const weapon = gear(me?.chassis, i), on = i === picked, left = me ? me.rounds[i] : 0, busy = !left || (me && weapon.rest >= 1000 && me.readyAt[i] > now);
       const count = i === 3 ? '' : `:${left}`, name = ui.measure(weapon.name), w = name + ui.measure(count) + 52;
       right -= w + 2;
       if (on || ui.over(right, 6, w, 28)) ui.rect(right, 6, w, 28, C.hover, 6);
@@ -260,8 +266,8 @@ export class Shell {
     ui.hit(0, 0, w, 4000, { solid: true, onClick: () => { this.popup = null; } });
     ui.shadow(x, y, width, 74 + WEAPONS.length * 44);
     ui.text('Run Configurations', x + 14, y + 17, C.faint, FONT.small);
-    WEAPONS.forEach((weapon, i) => {
-      const top = y + 30 + i * 44, left = me ? Math.max(0, me.readyAt[i] - now) : 0;
+    WEAPONS.forEach((each, i) => {
+      const weapon = gear(me?.chassis, i), top = y + 30 + i * 44, left = me ? Math.max(0, me.readyAt[i] - now) : 0;
       if (ui.over(x + 6, top, width - 12, 42)) ui.rect(x + 6, top, width - 12, 42, C.select, 5);
       ui.icon(weapon.icon, x + 16, top + 13, left ? C.faint : C.blue);
       ui.text(weapon.name, x + 42, top + 13);
@@ -433,36 +439,101 @@ export class Shell {
     });
   }
 
-  /** 오른쪽 위 검사 결과 자리: 내 황금똥, 킬, 쓰러진 횟수. 그 왼쪽은 바람과 날씨. */
+  /** 오른쪽 위 검사 결과 자리: 내 황금똥, 킬, 쓰러진 횟수, 이번 판에서 이긴 라운드(팀전이면 팀의 것). */
   inspections(body) {
     const { ui, game } = this, me = game.mine;
     if (!me) return;
-    const wind = game.wind === 0 ? '' : `${game.wind < 0 ? '←' : '→'} ${Math.abs(game.wind)}`, weather = game.weather === 'CLEAR' ? '' : WEATHER[game.weather][0];
-    const cells = [['', wind], ['', weather], ['warn', `${me.gold}`, '#d6ae58'], ['check', `K ${me.kills}`, C.green], ['close', `D ${me.deaths}`, C.red]].filter((cell) => cell[1]);
-    const y = body.y + 17, size = ([icon, text]) => ui.measure(text, icon ? FONT.bold : FONT.small) + (icon ? 20 : 0) + 14, wide = cells.reduce((sum, cell) => sum + size(cell), 0);
+    const cells = [['warn', `${me.gold}`, '#d6ae58'], ['check', `K ${me.kills}`, C.green], ['close', `D ${me.deaths}`, C.red], ['branch', `W ${game.sides[me.team - 1]?.wins ?? me.wins}/${game.round.wins}`, C.soft]];
+    const y = body.y + 17, size = ([, text]) => ui.measure(text, FONT.bold) + 34, wide = cells.reduce((sum, cell) => sum + size(cell), 0);
     let x = body.x + body.w - 18 - wide;
     ui.rect(x - 10, y - 13, wide + 14, 26, C.editor, 5);
     for (const cell of cells) {
       const [icon, text, color] = cell;
-      if (icon) ui.icon(icon, x, y - 8, color);
-      ui.text(text, x + (icon ? 20 : 0), y, icon ? C.text : C.soft, icon ? FONT.bold : FONT.small);
+      ui.icon(icon, x, y - 8, color);
+      ui.text(text, x + 20, y, C.text, FONT.bold);
       x += size(cell);
     }
   }
 
-  /** 라운드가 끝나면 편집기 오른쪽 아래에 빌드 알림이 뜬다. */
-  balloon(area, now) {
-    const { ui, game } = this, { result, round } = game;
-    if (!result) return;
-    const w = Math.min(340, area.w - 24), h = 84, x = area.x + area.w - w - 16, y = area.y + area.h - h - 14, left = Math.max(0, Math.ceil((round.nextAt - now) / 1000));
-    ui.shadow(x, y, w, h, 8);
-    ui.icon('check', x + 14, y + 13, C.green);
-    ui.text(`Build #${result.round} finished in ${Math.floor(result.seconds / 60)} min ${result.seconds % 60} sec`, x + 38, y + 21, C.text, FONT.bold, w - 50);
-    ui.text(`${result.name} 승리: 황금똥 ${result.gold}, 킬 ${result.kills}`, x + 38, y + 43, C.text, FONT.ui, w - 50);
-    ui.text(`${left}초 뒤 새 미로에서 다음 라운드`, x + 38, y + 63, C.faint, FONT.small, w - 50);
+  /**
+   * 라운드가 끝나면 편집기 가운데에 뜨는 빌드 결과 창. 모두의 최종 킬뎃과 이번 판에서 이긴 횟수를 보인다.
+   * 정해진 승수를 먼저 채워 최종 승리가 나면 배포 결과 창으로 바뀌고, 모든 라운드를 더한 킬뎃을 보인다.
+   */
+  results(area, now) {
+    const { ui, game, report } = this, { decided } = report, teams = report.sides.length > 0, w = Math.min(560, area.w - 24), line = 26;
+    const order = (a, b) => (decided ? b.wins - a.wins || b.allKills - a.allKills || a.allDeaths - b.allDeaths : 0) || Math.max(b.kills, b.gold) - Math.max(a.kills, a.gold) || b.kills + b.gold - a.kills - a.gold || a.deaths - b.deaths || a.id - b.id;
+    const groups = teams ? [...report.sides].sort((a, b) => (b.team === report.team) - (a.team === report.team)).map((side) => ({ side, list: report.board.filter((p) => p.team === side.team).sort(order) })) : [{ list: [...report.board].sort(order) }];
+    // 개인전에서는 이긴 사람을 맨 위에 둔다.
+    if (!teams) groups[0].list.sort((a, b) => (b.id === report.id) - (a.id === report.id));
+    const space = Math.max(2, Math.floor((area.h - 242 - (teams ? line * 2 : 0)) / line / groups.length));
+    for (const group of groups) {
+      const mine = group.list.find((p) => p.id === game.me), shown = group.list.slice(0, space);
+      if (mine && !shown.includes(mine)) shown[shown.length - 1] = mine;
+      group.shown = shown;
+    }
+    const rows = groups.reduce((sum, group) => sum + group.shown.length + (group.side ? 1 : 0), 0), extra = decided ? 26 : 0, h = 198 + extra + rows * line;
+    const x = Math.round(area.x + (area.w - w) / 2), y = Math.round(area.y + Math.max(8, (area.h - h) / 2)), right = x + w - 24;
+    ui.hit(x, y, w, h, { solid: true });
+    ui.shadow(x, y, w, h, 10);
+    const title = decided ? 'Release Published' : 'Build Results', name = teams ? `${TEAMS[report.team]} 팀` : report.name;
+    ui.text(title, x + (w - ui.measure(title, FONT.bold)) / 2, y + 20, C.text, FONT.bold);
+    ui.iconButton('close', x + w - 34, y + 7, 26, { onClick: () => { this.report = null; } });
+    ui.rect(x + 1, y + 39, w - 2, 1, C.line);
+    const won = (teams ? report.sides : report.board).find((each) => (teams ? each.team === report.team : each.id === report.id))?.wins || 0;
+    if (decided) {
+      ui.rect(x + 14, y + 48, w - 28, 44, '#253627', 6);
+      ui.frame(x + 14, y + 48, w - 28, 44, '#3f6b45', 6);
+    }
+    const mid = y + (decided ? 70 : 61), big = decided ? '600 18px Inter, Pretendard, "Malgun Gothic", sans-serif' : FONT.title;
+    ui.icon('check', x + 24, mid - 8, C.green);
+    const used = ui.text(`${name} ${decided ? '최종 승리' : '라운드 승리'}`, x + 48, mid, C.text, big, w - 280);
+    this.dots(x + 60 + used, mid, won, game.round.wins);
+    const spent = `Build #${report.round} · ${Math.floor(report.seconds / 60)} min ${report.seconds % 60} sec`;
+    ui.text(spent, right - ui.measure(spent, FONT.small), mid, C.faint, FONT.small);
+    const columns = decided ? [['전체 킬', 'allKills', 150, C.text], ['전체 데스', 'allDeaths', 76, '#c98b8b'], ['승', 'wins', 14, C.green]]
+      : [['황금똥', 'gold', 190, '#d6ae58'], ['킬', 'kills', 136, C.text], ['데스', 'deaths', 76, '#c98b8b'], ['승', 'wins', 14, C.green]];
+    const put = (value, off, color, font) => ui.text(value, right - off - ui.measure(value, font), top, color, font);
+    let top = y + 90 + extra;
+    for (const [head, , off] of columns) put(head, off, C.faint, FONT.small);
+    top += 22;
+    for (const { side, shown, list } of groups) {
+      if (side) {
+        ui.icon('branch', x + 22, top - 8, C.soft);
+        ui.text(`${TEAMS[side.team]}${side.team === game.mine?.team ? ' (우리 팀)' : ''}`, x + 46, top, C.text, FONT.bold);
+        for (const [, key, off, color] of columns) if (key in side) put(side[key], off, color, FONT.bold);
+        top += line;
+      }
+      for (const p of shown) {
+        if (p.id === game.me) ui.rect(x + 14, top - line / 2, w - 28, line, C.select, 4);
+        ui.text(list.indexOf(p) + 1, x + 30, top, C.faint, FONT.small);
+        ui.text(p.name, x + 54, top, C.text, FONT.ui, w - 300);
+        for (const [, key, off, color] of columns) if (!side || key !== 'wins') put(p[key], off, color, FONT.bold);
+        top += line;
+      }
+    }
+    // 다음 라운드에 쓸 직업. 고르지 않으면 쓰던 직업이 이어진다.
+    const low = y + h - 86;
+    ui.rect(x + 14, low - 6, w - 28, 1, C.edge);
+    ui.text('다음 라운드 직업', x + 24, low + 20, C.soft, FONT.small);
+    CHASSIS.forEach((role, i) => {
+      const left = x + 130 + i * 106, on = this.dialogs.chassis === i;
+      ui.rect(left, low + 6, 98, 28, on ? '#2e3a52' : ui.over(left, low + 6, 98, 28) ? '#323438' : C.editor, 5);
+      ui.frame(left, low + 6, 98, 28, on ? C.accent : C.edge, 5);
+      ui.text(i + 1, left + 12, low + 20, C.faint, FONT.small);
+      ui.text(role.role, left + 30, low + 20, on ? C.text : C.soft);
+      ui.hit(left, low + 6, 98, 28, { cursor: 'pointer', tip: `${i + 1} 키: ${role.note}`, onClick: () => this.dialogs.swap(i) });
+    });
+    ui.text(`${Math.max(0, Math.ceil((game.round.nextAt - now) / 1000))}초 뒤 ${decided ? '승수를 비우고 새 판 시작' : `다음 라운드. ${game.round.wins}승을 먼저 하면 최종 승리`}`, x + 24, y + h - 27, C.faint, FONT.small);
+    ui.button('Close', right - 76, y + h - 41, { w: 76, onClick: () => { this.report = null; } });
   }
 
-  /** 오른쪽 가장자리 표시 줄. 작은 금 하나가 한 사람, 밝은 것이 나. */
+  /** 이긴 라운드 수. 채운 점이 이긴 것이다. 그린 너비를 돌려준다. */
+  dots(x, y, won, most) {
+    for (let i = 0; i < most; i++) this.ui.rect(x + i * 9, y - 3, 6, 6, i < won ? C.green : '#4e5157', 3);
+    return most * 9;
+  }
+
+  /** 오른쪽 가장자리 표시 줄. 밝은 금이 나, 파란 금이 우리 편. 상대는 보이거나 레이더로 찾았을 때만 나온다. */
   scrollbar(body) {
     const { ui, game, field } = this, { world } = field;
     if (!world) return;
@@ -471,10 +542,11 @@ export class Shell {
     const left = body.x + 66, wide = body.w - 90, j = wide / world.w, low = body.y + body.h - 9;
     if (field.view.w / 2 < world.w) ui.rect(left + field.cam.x * j, low, (field.view.w / 2) * j, 6, 'rgba(255,255,255,.08)', 3);
     for (const p of game.players) {
-      if (!p.alive) continue;
-      const color = p.id === game.me ? '#a8adb8' : '#6b6250';
-      ui.rect(x, body.y + 34 + p.y * k, 7, 2, color);
-      if (field.view.w / 2 < world.w) ui.rect(left + p.x * j, low, 2, 6, color);
+      const own = p.id === game.me, friend = game.friendly(p), blip = !friend && field.blips.find((b) => b.id === p.id), seen = field.views.get(p.id)?.shown > 0.3;
+      if (!p.alive || (!friend && !seen && !blip)) continue;
+      const color = own ? '#a8adb8' : friend ? '#4f7396' : '#a07c4c', at = blip && !seen ? blip : p;
+      ui.rect(x, body.y + 34 + at.y * k, 7, 2, color);
+      if (field.view.w / 2 < world.w) ui.rect(left + at.x * j, low, 2, 6, color);
     }
   }
 
@@ -487,12 +559,16 @@ export class Shell {
     ui.text('Gradle', x + 14, y + 20, C.text, FONT.bold);
     ['rerun', 'plus', 'terminal', 'library'].forEach((icon, i) => ui.icon(icon, x + 14 + i * 28, y + 44, C.soft));
     ui.rect(x + 1, y + 68, w - 1, 1, C.edge);
-    const ranking = game.ranking.map((p, i) => ({ name: p.name, p, rank: i + 1 })), tight = h < 270;
-    const room = Math.max(1, Math.floor((h - 75) / ROW) - (tight ? 1 : 4));
+    const ranking = game.ranking.map((p, i) => ({ name: p.name, p, rank: i + 1 })), tight = h < 270, sides = game.sides, room = Math.max(1, Math.floor((h - 75) / ROW) - (tight ? 1 : 4));
     // 다 못 보여 줄 만큼 많으면 위에서부터 자르고, 마지막 줄에는 나를 둔다.
-    const shown = ranking.slice(0, room), me = ranking.find((row) => row.p.id === game.me);
-    if (me && !shown.includes(me)) shown[shown.length - 1] = me;
-    const people = this.hidden ? TASKS.map((name) => ({ name })) : shown;
+    const cut = (list, most) => {
+      const shown = list.slice(0, Math.max(1, most)), me = list.find((row) => row.p.id === game.me);
+      if (me && !shown.includes(me)) shown[shown.length - 1] = me;
+      return shown;
+    };
+    // 팀전이면 하위 프로젝트 두 개로 나누고, 그 줄에 팀 합계를 적는다.
+    const people = this.hidden ? TASKS.map((name) => ({ name })) : !sides.length ? cut(ranking, room)
+      : sides.flatMap((side) => [{ side, depth: 2, open: true, icon: 'branch', name: TEAMS[side.team] }, ...cut(ranking.filter((row) => row.p.team === side.team).map((row, i) => ({ ...row, rank: i + 1 })), Math.floor(room / 2) - 1)]);
     const rows = tight ? [{ depth: 1, open: true, icon: 'folder', name: 'Tasks' }, ...people.map((row) => ({ depth: 3, icon: 'gear', ...row }))] : [
       { depth: 0, open: true, icon: 'gradle', name: 'breakpoint' }, { depth: 1, open: true, icon: 'folder', name: 'Tasks' },
       { depth: 2, open: false, icon: 'folder', name: 'application' }, { depth: 2, open: true, icon: 'folder', name: 'build' },
@@ -501,7 +577,7 @@ export class Shell {
       { depth: 1, open: false, icon: 'folder', name: 'Dependencies' },
     ];
     ui.clip(x, y + 69, w, h - 69, () => rows.forEach((row, i) => {
-      const top = y + 75 + i * ROW, mid = top + 12, right = x + w - 14, { p } = row;
+      const top = y + 75 + i * ROW, mid = top + 12, right = x + w - 14, { p, side } = row;
       let left = x + 8 + row.depth * 14;
       if (p && p.id === game.me) ui.rect(x + 6, top, w - 12, ROW, '#393b40', 4);
       if (row.open !== undefined) ui.icon(row.open ? 'down' : 'right', left, top + 4, C.soft);
@@ -515,18 +591,21 @@ export class Shell {
         ui.icon('warn', x + w - 74, top + 4, '#d6ae58');
       }
       if (!p) {
-        ui.text(row.name, left, mid, C.text, FONT.ui, right - left);
+        const own = side && side.team === game.mine?.team;
+        ui.text(row.name, left, mid, C.text, side ? FONT.bold : FONT.ui, right - left);
+        if (own) ui.text('우리', left + ui.measure(row.name, FONT.bold) + 7, mid, C.faint, FONT.small);
+        if (side?.wins) this.dots(left + ui.measure(row.name, FONT.bold) + (own ? 36 : 8), mid, side.wins, side.wins);
+        if (side) [[side.kills, C.text, 36], [side.gold, '#d6ae58', 58]].forEach(([value, color, at]) => ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, color, FONT.bold));
         return;
       }
       ui.text(row.rank, left, mid, C.faint, FONT.small);
       left += row.rank > 9 ? 20 : 14;
       for (const [, value, color, at] of [...columns, ['', p.gold, '#d6ae58', 58]]) ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, p.away ? C.faint : color, FONT.bold);
-      ui.text(p.name, left, mid, p.away ? C.faint : p.id === game.me ? C.text : '#bcbec4', FONT.ui, x + w - 80 - left);
+      const marks = sides.length ? 0 : p.wins, used = ui.text(p.name, left, mid, p.away ? C.faint : p.id === game.me ? C.text : '#bcbec4', FONT.ui, x + w - 80 - left - marks * 9);
+      if (marks) this.dots(left + used + 6, mid, marks, marks);
       ui.hit(x + 6, top, w - 12, ROW, { tip: `${row.rank}등 ${p.name}: 황금똥 ${p.gold}, 킬 ${p.kills}, 쓰러짐 ${p.deaths}, 이긴 라운드 ${p.wins}` });
     }));
   }
-
-  // ---------------------------------------------------------------- 아래 도구 창
 
   // ---------------------------------------------------------------- 아래 도구 창
 
@@ -595,7 +674,7 @@ export class Shell {
     if (!p) return;
     const rows = [
       ['this', `{Member@${p.id}} "${p.name}"`, C.soft], ['angle', p.angle, '#2aacb8'], ['hp', p.hp, '#2aacb8'],
-      ['wind', String(game.wind), '#2aacb8'], ['env', `WEATHER=${WEATHER[game.weather][0]}`, '#6aab73'], ['config', WEAPONS[p.weapon].name, C.purple], ['rounds', `[${p.rounds.slice(0, 3).join(', ')}]`, '#2aacb8'], ['wins', p.wins, '#2aacb8'],
+      ['config', gear(p.chassis, p.weapon).name, C.purple], ['rounds', `[${p.rounds.slice(0, 3).join(', ')}]`, '#2aacb8'], ['wins', p.wins, '#2aacb8'],
     ];
     ui.clip(b.x, b.y, b.w, b.h, () => rows.forEach(([name, value, color], i) => {
       const y = b.y + 15 + i * 21;
@@ -668,11 +747,13 @@ export class Shell {
   progress(right, mid) {
     const { ui, game } = this, me = game.mine, w = 150, x = right - w, { reload, back } = game, top = game.ranking[0];
     if (!me) return;
-    const best = Math.max(top.gold, top.kills), what = top.gold >= top.kills ? '황금똥' : '킬';
-    let label = `Build #${game.round.round}: ${top.name} ${what} ${best}/${game.round.goal}`, part = best / game.round.goal;
+    const { rest } = gear(me.chassis, me.weapon);
+    const near = (side) => Math.max(side.gold, side.kills), lead = game.sides.length ? [...game.sides].sort((a, b) => near(b) - near(a))[0] : top;
+    const best = near(lead), what = lead.gold >= lead.kills ? '황금똥' : '킬';
+    let label = `Build #${game.round.round}: ${lead.team ? TEAMS[lead.team] : top.name} ${what} ${best}/${game.round.goal}`, part = best / game.round.goal;
     if (game.result) [label, part] = [`Build #${game.round.round} finished`, 1];
     else if (!me.alive && back > 0) [label, part] = ['Restarting…', 1 - back / 3000];
-    else if (me.alive && reload > 0 && WEAPONS[me.weapon].rest >= 1000) [label, part] = ['Indexing…', 1 - reload / Math.max(reload, WEAPONS[me.weapon].rest)];
+    else if (me.alive && reload > 0 && rest >= 1000) [label, part] = ['Indexing…', 1 - reload / Math.max(reload, rest)];
     ui.text(label, x - ui.measure(label, FONT.small) - 10, mid, C.soft, FONT.small);
     ui.rect(x, mid - 2, w, 4, '#4e5157', 2);
     if (part > 0) ui.rect(x, mid - 2, Math.max(2, w * Math.min(1, part)), 4, C.accent, 2);

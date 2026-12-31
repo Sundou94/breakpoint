@@ -10,6 +10,21 @@ export const WEAPONS = [
   { name: 'Rebase', icon: 'branch', note: '자리 이동 탄. 닿은 곳으로 내가 이동', rest: 1500, reach: 500 },
 ];
 
+/** 직업마다 남다른 무기. 순서와 수치는 서버의 Profile과 같다. */
+const OWN = [
+  { 1: { name: 'Tracer', icon: 'target', note: '저격총. 한 발이 아주 세고 끝까지 감', rest: 1300, reach: 760 } },
+  { 0: { note: '소총. 다른 직업보다 1.5배 빨리 연사', rest: 66 }, 1: { note: '라이플. 누르고 있으면 빠르게 이어서 나감', rest: 280 } },
+  { 2: { note: '수류탄. 멀리, 자주 던짐', rest: 500, reach: 185 } },
+];
+
+/** 그 직업이 들고 있는 무기. */
+export function gear(chassis, weapon) {
+  return { ...WEAPONS[weapon], ...OWN[chassis]?.[weapon] };
+}
+
+/** 팀 이름. 0은 개인전이라 비어 있다. */
+export const TEAMS = ['', 'main', 'develop'];
+
 /** 순서와 이름은 서버의 Task와 같다. */
 export const ITEMS = [
   { name: 'Rerun', icon: 'rerun', note: '10초 동안 두 배로 빨리 쏨' },
@@ -22,16 +37,7 @@ export const ITEMS = [
 ];
 
 /** 길에 놓이는 것. 서버의 Coin.Kind와 같은 순서다. */
-export const LOOT = ['황금똥 +1', '총알 +40', '라이플 +8', '수류탄 +2'];
-
-export const WEATHER = {
-  CLEAR: ['clear', '맑음', '바람만 살피면 됨'],
-  GALE: ['gale', '강풍', '수류탄이 바람에 크게 밀림'],
-  RAIN: ['rain', '비', '수류탄이 조금 더 크게 지움'],
-  SNOW: ['snow', '눈', '수류탄이 조금 작게 지움'],
-  FOG: ['fog', '안개', '멀리 있는 상대가 안 보임'],
-  TYPHOON: ['typhoon', '태풍', '소용돌이가 수류탄을 끌어당김'],
-};
+export const LOOT = ['황금똥 +1', '총알', '총', '수류탄', '레이더'];
 
 /** 탭마다 하나. 새로 고쳐도 같은 사람으로 돌아온다. */
 function freshToken() {
@@ -51,13 +57,12 @@ export class Game {
     this.notice = '';
     this.players = [];
     this.me = 0;
-    this.wind = 0;
-    this.weather = 'CLEAR';
-    this.eye = { x: 260, y: 30 };
+    /** 팀전이면 두 팀의 합계. */
+    this.sides = [];
     this.world = null;
     this.shells = new Map();
     this.coins = new Map();
-    this.round = { round: 1, goal: 20, start: 0, nextAt: 0 };
+    this.round = { round: 1, goal: 20, wins: 3, start: 0, nextAt: 0 };
     /** 방금 끝난 라운드의 결과. */
     this.result = null;
     this.logs = [];
@@ -101,6 +106,12 @@ export class Game {
   get reload() {
     const me = this.mine;
     return me ? Math.max(0, me.readyAt[me.weapon] - performance.now()) : 0;
+  }
+
+  /** 우리 편인가. 나 자신도 그렇다. */
+  friendly(p) {
+    const me = this.mine;
+    return p === me || Boolean(me?.team && p.team === me.team);
   }
 
   /** 다시 들어갈 때까지 남은 밀리초. */
@@ -155,7 +166,7 @@ export class Game {
   /** 방에 관한 것을 모두 비우고 고르는 화면으로 간다. */
   clear() {
     sessionStorage.removeItem('breakpoint.room');
-    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, weather: 'CLEAR', wind: 0, round: { round: 1, goal: 20, start: 0, nextAt: 0 } });
+    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, sides: [], round: { round: 1, goal: 20, wins: 3, start: 0, nextAt: 0 } });
     this.shells.clear();
     this.coins.clear();
     this.emit('leave');
@@ -196,24 +207,16 @@ export class Game {
       case 'welcome':
         if (this.room?.id !== message.room) Object.assign(this, { logs: [], chats: [], players: [], result: null });
         this.me = message.id;
-        this.room = { id: message.room, title: message.title, template: message.template };
+        this.room = { id: message.room, title: message.title, template: message.template, teams: message.teams };
         this.busy = false;
         this.notice = '';
         sessionStorage.setItem('breakpoint.room', message.room);
         this.shells.clear();
         this.emit('welcome', message);
         break;
-      case 'env':
-        this.wind = message.wind;
-        this.eye = { x: message.eyeX, y: message.eyeY };
-        if (this.weather !== message.weather) {
-          this.weather = message.weather;
-          this.log('info', `WEATHER=${WEATHER[message.weather][0]}`);
-          this.emit('weather', message);
-        }
-        break;
       case 'roster':
         this.sync(message.members, now);
+        this.sides = message.sides;
         break;
       case 'rest':
         if (this.mine) Object.assign(this.mine, { readyAt: message.wait.map((ms) => now + ms), rounds: message.rounds });
@@ -248,20 +251,22 @@ export class Game {
       case 'take': {
         const p = this.find(message.id);
         if (p) p.gold = message.gold;
+        const spots = message.coins.map((id) => this.coins.get(id)).filter(Boolean);
         for (const id of message.coins) this.coins.delete(id);
-        this.emit('take', message);
+        this.emit('take', { ...message, spots });
         break;
       }
       case 'round':
         if (message.round !== this.round.round || !this.round.start) this.log('info', `build #${message.round} started`);
-        this.round = { round: message.round, goal: message.goal, start: now - message.age, nextAt: message.next ? now + message.next : 0 };
+        this.round = { round: message.round, goal: message.goal, wins: message.wins, start: now - message.age, nextAt: message.next ? now + message.next : 0 };
         this.shells.clear();
         if (!message.next) this.result = null;
         break;
       case 'finish':
         this.result = message;
         this.round.nextAt = now + message.next;
-        this.log('info', `build #${message.round} finished: ${message.name}, gold=${message.gold}, kills=${message.kills}`);
+        this.log('info', `build #${message.round} finished: ${message.name || `:${TEAMS[message.team]}`}`);
+        if (message.decided) this.log('info', `release published by ${message.name || `:${TEAMS[message.team]}`}`);
         this.emit('finish', message);
         break;
       case 'kill':
@@ -288,7 +293,7 @@ export class Game {
       const p = known.get(next.id) || {};
       // 조준은 이미 내 화면에서 먼저 움직였다.
       if (next.id === this.me && p.id) next = { ...next, angle: p.angle };
-      return Object.assign(p, next, { readyAt: next.wait.map((ms) => now + ms), backAt: now + next.back, heldUntil: now + next.held, hopUntil: now + next.hop, rerunUntil: now + next.rerun, hasteUntil: now + next.haste, profilingUntil: now + next.profiling });
+      return Object.assign(p, next, { readyAt: next.wait.map((ms) => now + ms), backAt: now + next.back, heldUntil: now + next.held, guardUntil: now + next.guard, rerunUntil: now + next.rerun, hasteUntil: now + next.haste, profilingUntil: now + next.profiling });
     });
   }
 

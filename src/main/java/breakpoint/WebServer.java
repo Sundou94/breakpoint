@@ -38,19 +38,19 @@ final class WebServer {
 
     /** 편집기에서 열어 볼 수 있는 파일. 이 목록에 없는 것은 내보내지 않는다. */
     static final List<String> PROJECT = Arrays.asList(
-            JAVA + "Coin.java", JAVA + "Document.java", JAVA + "Environment.java", JAVA + "Json.java",
+            JAVA + "Coin.java", JAVA + "Document.java", JAVA + "Gear.java", JAVA + "Json.java",
             JAVA + "Main.java", JAVA + "Member.java", JAVA + "PathResolver.java",
             JAVA + "Profile.java", JAVA + "Runner.java", JAVA + "SessionRegistry.java", JAVA + "SessionService.java", JAVA + "SourceIndex.java", JAVA + "Task.java",
             JAVA + "Template.java", JAVA + "WebServer.java", JAVA + "Worker.java",
-            WEB + "canvas/surface.js", WEB + "canvas/marks.js", WEB + "canvas/ambient.js", WEB + "canvas/document.js",
+            WEB + "canvas/surface.js", WEB + "canvas/marks.js", WEB + "canvas/portraits.js", WEB + "canvas/document.js",
             WEB + "ide/code.js", WEB + "ide/dialogs.js", WEB + "ide/shell.js", WEB + "ide/ui.js", WEB + "ide/welcome.js",
             WEB + "client.js", WEB + "index.html", WEB + "main.js",
-            "src/main/resources/application.yml", "src/main/resources/orders.js", "src/main/resources/query.sql",
+            "src/main/resources/application.yml", "src/main/resources/inventory.py", "src/main/resources/orders.js", "src/main/resources/query.sql",
             "README.md", "build.gradle", "server.log", "settings.gradle");
 
     private static final List<String> ASSETS = Arrays.asList(
             "index.html", "main.js", "client.js", "canvas/surface.js",
-            "canvas/marks.js", "canvas/ambient.js", "canvas/document.js", "ide/code.js", "ide/dialogs.js", "ide/shell.js", "ide/ui.js", "ide/welcome.js",
+            "canvas/marks.js", "canvas/portraits.js", "canvas/document.js", "ide/code.js", "ide/dialogs.js", "ide/shell.js", "ide/ui.js", "ide/welcome.js",
             "fonts/jetbrains-mono.woff2", "fonts/inter.woff2");
 
     private final int port;

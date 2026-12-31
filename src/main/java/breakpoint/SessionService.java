@@ -17,17 +17,20 @@ final class SessionService {
     static final int GUARD_MILLIS = 3_000;
     static final int DETACH_MILLIS = 1_000;
     static final int KEEP_MILLIS = 600_000;
-    static final int SHIFT_MILLIS = 14_000;
     static final int CREDIT_MILLIS = 8_000;
-    static final int HOP_MILLIS = 3_000;
     /** 금을 이만큼 들거나 이만큼 쓰러뜨리면 라운드가 끝난다. */
     static final int GOAL = Integer.getInteger("goal", 20);
-    static final int REST_MILLIS = 8_000;
+    /** 팀전에서는 팀 모두의 것을 더해서 센다. */
+    static final int TEAM_GOAL = Integer.getInteger("teamGoal", 30);
+    static final int REST_MILLIS = 10_000;
+    /** 라운드를 이만큼 먼저 이기면 최종 승리다. 그다음에는 승수를 비우고 새 판을 연다. */
+    static final int WINS = Integer.getInteger("wins", 3);
+    static final int FINAL_MILLIS = 15_000;
     /** 아무도 없는 방을 없애기까지. 새로 고치는 사이에 사라지지 않게 조금 기다린다. */
     static final int LINGER_MILLIS = 20_000;
     static final int COIN_MILLIS = 2_200;
     /** 워커 수. 처음에는 없고, 부를 때마다 다음 값으로 넘어간다. */
-    static final int[] POOL = {0, 1, 3};
+    static final int[] POOL = {0, 1, 3, 7};
 
     final String id;
     final String title;
@@ -37,16 +40,19 @@ final class SessionService {
     private final List<Coin> coins = new ArrayList<>();
     private Document document;
     private PathResolver resolver;
-    private final Environment environment = new Environment(random, System.getProperty("weather", ""));
+    /** 팀마다 이번 라운드와 이번 판에 쓰러뜨린 수, 이번 판에서 이긴 라운드. 0번은 쓰지 않는다. */
+    private final int[] teamKills = new int[3], teamAll = new int[3], teamWins = new int[3];
 
     private int pool;
     private int nextId = 1;
     private int nextCoin = 1;
     private int supply;
     private int round = 1;
-    private long shiftAt, coinAt, startedAt, emptyAt;
+    private long coinAt, startedAt, emptyAt;
     /** 라운드가 끝나 쉬는 동안이면 다음 라운드를 여는 때. 아니면 0. */
     private long nextRoundAt;
+    /** 방금 끝난 라운드로 최종 승리가 났는가. */
+    private boolean decided;
     private boolean dirty;
 
     SessionService(String id, String title, Template template) {
@@ -94,15 +100,16 @@ final class SessionService {
             if (!name.trim().isEmpty()) member.name = unique(name, member);
         }
         member.connection = connection;
-        member.away = false;
+        // 처음 들어왔으면 직업을 고를 때까지 기다린다. 새로 고친 것이면 바로 이어 간다.
+        member.away = member.fresh;
+        if (member.fresh) member.team = template.teams ? smaller(member) : 0;
         connection.member = member;
-        connection.send(Json.of("welcome").put("id", member.id).put("room", id).put("title", title).put("template", template.ordinal()));
+        connection.send(Json.of("welcome").put("id", member.id).put("room", id).put("title", title).put("template", template.ordinal()).put("teams", template.teams).put("fresh", member.fresh));
         connection.send(document.describe());
-        connection.send(environment.air.describe());
         connection.send(coinList());
         connection.send(roundNews(now));
         log("info", member.name + " connected");
-        if (!member.playing && now >= member.restartAt) attach(member, now);
+        if (!member.playing && !member.isAbsent() && now >= member.restartAt) attach(member, now);
         dirty = true;
     }
 
@@ -114,13 +121,38 @@ final class SessionService {
         member.connection = null;
         idle(member);
         member.absentAt = System.currentTimeMillis();
-        if (gone && member.playing) {
-            spill(member, member.absentAt);
-            member.playing = member.alive = member.resume = false;
-            member.restartAt = member.absentAt;
+        if (gone) {
+            withdraw(member, member.absentAt);
+            member.fresh = true;
         }
         log("info", member.name + " disconnected");
         dirty = true;
+    }
+
+    /** 들고 있던 금을 두고 바로 빠진다. 다시 서면 처음부터다. */
+    private void withdraw(Member member, long now) {
+        if (member.playing) spill(member, now);
+        member.playing = member.alive = member.resume = false;
+        member.restartAt = now;
+        dirty = true;
+    }
+
+    /** 사람이 적은 팀. 같으면 첫째 팀이다. */
+    private int smaller(Member except) {
+        return crew(1, except) <= crew(2, except) ? 1 : 2;
+    }
+
+    private int crew(int team, Member except) {
+        return (int) members.stream().filter(p -> p != except && p.team == team && (p.worker != null || p.connection != null)).count();
+    }
+
+    /** 0이면 알아서 고른다. 한쪽이 둘 넘게 많아지는 쪽으로는 옮기지 않는다. */
+    private void side(Member member, int wanted, long now) {
+        if (!template.teams) return;
+        int team = wanted < 1 || wanted > 2 || crew(wanted, member) > crew(3 - wanted, member) + 1 ? smaller(member) : wanted;
+        if (wanted == 0 && !member.fresh || team == member.team) return;
+        withdraw(member, now);
+        member.team = team;
     }
 
     // ---------------------------------------------------------------- 명령
@@ -128,7 +160,7 @@ final class SessionService {
     void command(Member member, String verb, String rest) {
         long now = System.currentTimeMillis();
         switch (verb) {
-            case "hop":    hop(member, Integer.signum(number(rest, 0)), now); break;
+            case "team":   side(member, number(rest, 0), now); break;
             case "move":   steer(member, rest); break;
             case "aim":    aim(member, rest); break;
             case "weapon": choose(member, number(rest, 0)); break;
@@ -184,14 +216,17 @@ final class SessionService {
     private void launch(Member member, Runner runner, long now) {
         int kind = runner.ordinal();
         if (!member.alive || nextRoundAt != 0 || now < member.suspendedUntil || now < member.readyAt[kind] || member.rounds[kind] <= 0) return;
-        if (!resolver.launch(member, runner, environment.air, now)) return;
-        for (int i = 0; i < member.readyAt.length; i++) member.readyAt[i] = Math.max(member.readyAt[i], now + Math.min(Runner.GAP, runner.rest));
+        if (!resolver.launch(member, runner, now)) return;
+        int rest = member.profile.gear(runner).rest;
+        for (int i = 0; i < member.readyAt.length; i++) member.readyAt[i] = Math.max(member.readyAt[i], now + Math.min(Runner.GAP, rest));
         // 틱 사이에 낀 시간만큼 늦어지지 않게 반 틱은 봐준다.
-        member.readyAt[kind] = now + (member.rerunUntil > now ? runner.rest / 2 : runner.rest) - TICK_MILLIS / 2;
+        member.readyAt[kind] = now + (member.rerunUntil > now ? rest / 2 : rest) - TICK_MILLIS / 2;
         member.wantedUntil = 0;
         if (runner != Runner.REBASE) member.rounds[kind]--;
-        dirty |= member.guardUntil > now;
-        member.guardUntil = 0;
+        if (!member.firm && member.guardUntil > now) {
+            member.guardUntil = 0;
+            dirty = true;
+        }
         // 자주 있는 일이라 명단 전체 대신 낸 사람에게만 알린다.
         tell(member, now);
     }
@@ -278,16 +313,11 @@ final class SessionService {
             if (p.alive) act(p, now);
             else if (now >= p.restartAt) restart(p, now);
         }
-        for (int i = 0; i < 2; i++) resolver.step(environment.air, now);
+        for (int i = 0; i < 2; i++) resolver.step(now);
         for (Member p : members) {
             if (p.alive && p.hp <= 0) terminate(p, now);
         }
         judge(now);
-        if (now > shiftAt) {
-            shiftAt = now + SHIFT_MILLIS;
-            environment.shift();
-            broadcast(environment.air.describe());
-        }
         flush(now);
     }
 
@@ -295,7 +325,13 @@ final class SessionService {
 
     /** 새 미로에서 기록을 비우고 모두 다시 시작한다. */
     private void begin(long now) {
-        round++;
+        round = decided ? 1 : round + 1;
+        if (decided) {
+            Arrays.fill(teamAll, 0);
+            Arrays.fill(teamWins, 0);
+            for (Member p : members) p.wins = p.allKills = p.allDeaths = 0;
+        }
+        decided = false;
         open(now);
     }
 
@@ -305,6 +341,7 @@ final class SessionService {
         document = draw();
         resolver = new PathResolver(document, members);
         coins.clear();
+        teamKills[1] = teamKills[2] = 0;
         broadcast(document.describe());
         for (Member p : members) {
             p.kills = p.deaths = p.gold = 0;
@@ -313,7 +350,8 @@ final class SessionService {
             p.restartAt = now;
         }
         for (int i = 0; i < 8; i++) drop(Coin.Kind.GOLD, document.deposit(), 0);
-        for (int i = 0; i < 9; i++) drop(Coin.Kind.values()[1 + i % 3], document.opening(), 0);
+        for (int i = 0; i < 9; i++) drop(Coin.Kind.values()[1 + i % 3], document.deposit(), 0);
+        for (int i = 0; i < 2; i++) drop(Coin.Kind.RADAR, document.deposit(), 0);
         broadcast(roundNews(now));
         broadcast(coinList());
         dirty = true;
@@ -321,22 +359,58 @@ final class SessionService {
 
     private void judge(long now) {
         if (nextRoundAt != 0) return;
+        if (template.teams) {
+            int first = Math.max(teamKills[1], teamGold(1)), second = Math.max(teamKills[2], teamGold(2));
+            if (Math.max(first, second) < TEAM_GOAL) return;
+            boolean lead = first != second ? first > second : teamKills[1] + teamGold(1) >= teamKills[2] + teamGold(2);
+            conclude(lead ? 1 : 2, null, now);
+            return;
+        }
         Member winner = null;
         for (Member p : members) {
             if (p.gold < GOAL && p.kills < GOAL) continue;
             if (winner == null || p.gold + p.kills > winner.gold + winner.kills) winner = p;
         }
-        if (winner == null) return;
-        winner.wins++;
-        nextRoundAt = now + REST_MILLIS;
-        for (Member p : members) p.trigger = false;
-        resolver.events.add(Json.of("finish").put("id", winner.id).put("name", winner.name).put("gold", winner.gold).put("kills", winner.kills)
-                .put("round", round).put("seconds", (int) ((now - startedAt) / 1000)).put("next", REST_MILLIS));
+        if (winner != null) conclude(0, winner, now);
+    }
+
+    private int teamGold(int team) {
+        return members.stream().filter(p -> p.team == team).mapToInt(p -> p.gold).sum();
+    }
+
+    /** 이긴 횟수를 더하고, 모두의 마지막 기록을 보낸다. 나중에 누가 나가도 결과 창은 그대로다. */
+    private void conclude(int team, Member winner, long now) {
+        teamWins[team]++;
+        for (int i = 1; i <= 2; i++) teamAll[i] += teamKills[i];
+        List<Json> board = new ArrayList<>();
+        for (Member p : members) {
+            p.trigger = false;
+            boolean took = p.playing || p.kills + p.deaths + p.gold > 0;
+            if (p == winner || team != 0 && p.team == team && took) p.wins++;
+            p.allKills += p.kills;
+            p.allDeaths += p.deaths;
+            if (took || p.wins + p.allKills + p.allDeaths > 0) board.add(new Json().put("id", p.id).put("name", p.name).put("team", p.team).put("gold", p.gold).put("kills", p.kills).put("deaths", p.deaths).put("wins", p.wins)
+                    .put("allKills", p.allKills).put("allDeaths", p.allDeaths));
+        }
+        decided = (winner == null ? teamWins[team] : winner.wins) >= WINS;
+        int next = decided ? FINAL_MILLIS : REST_MILLIS;
+        nextRoundAt = now + next;
+        resolver.events.add(Json.of("finish").put("id", winner == null ? 0 : winner.id).put("name", winner == null ? "" : winner.name).put("team", team)
+                .put("round", round).put("seconds", (int) ((now - startedAt) / 1000)).put("next", next).put("decided", decided).put("sides", sides()).put("board", board));
         dirty = true;
     }
 
+    /** 두 팀의 합계. 개인전이면 비어 있다. */
+    private List<Json> sides() {
+        List<Json> list = new ArrayList<>();
+        for (int team = 1; template.teams && team <= 2; team++) {
+            list.add(new Json().put("team", team).put("kills", teamKills[team]).put("gold", teamGold(team)).put("allKills", teamAll[team]).put("wins", teamWins[team]));
+        }
+        return list;
+    }
+
     private Json roundNews(long now) {
-        return Json.of("round").put("round", round).put("goal", GOAL).put("age", (int) (now - startedAt)).put("next", (int) Math.max(0, nextRoundAt - now));
+        return Json.of("round").put("round", round).put("goal", template.teams ? TEAM_GOAL : GOAL).put("wins", WINS).put("age", (int) (now - startedAt)).put("next", (int) Math.max(0, nextRoundAt - now));
     }
 
     /** 사람이 많을수록 더 많이 놓인다. */
@@ -351,8 +425,14 @@ final class SessionService {
         long gold = coins.stream().filter(coin -> coin.kind == Coin.Kind.GOLD).count();
         if (gold < wantedCoins()) fresh.add(place(Coin.Kind.GOLD, now));
         // 총알, 총, 수류탄은 금보다 드물게 놓인다.
-        if (++supply % 2 == 0 && coins.size() - gold < wantedCoins() * 3 / 4) fresh.add(place(Coin.Kind.values()[1 + random.nextInt(3)], now));
+        if (++supply % 2 == 0 && coins.size() - gold < wantedCoins() * 3 / 4) fresh.add(place(extra(), now));
         if (!fresh.isEmpty()) resolver.events.add(Json.of("coin").put("coins", fresh));
+    }
+
+    /** 레이더는 드물게, 한 번에 세 개까지만 놓인다. */
+    private Coin.Kind extra() {
+        boolean many = coins.stream().filter(coin -> coin.kind == Coin.Kind.RADAR).count() >= 3;
+        return !many && random.nextInt(4) == 0 ? Coin.Kind.RADAR : Coin.Kind.values()[1 + random.nextInt(3)];
     }
 
     private Json place(Coin.Kind kind, long now) {
@@ -406,16 +486,18 @@ final class SessionService {
     private static boolean take(Member p, Coin.Kind kind) {
         switch (kind) {
             case GOLD:
-                if (p.gold >= GOAL) return false;
+                if (p.gold >= (p.team == 0 ? GOAL : TEAM_GOAL)) return false;
                 p.gold++;
                 return true;
             case ROUNDS:
-                return p.load(Runner.STREAM, 40) | (p.owned && p.load(Runner.POINTER, 4));
+                return p.load(Runner.STREAM, p.profile.gear(Runner.STREAM).found) | (p.owned && p.load(Runner.POINTER, p.profile.gear(Runner.POINTER).found / 2));
             case POINTER:
                 p.owned = true;
-                return p.load(Runner.POINTER, 8);
+                return p.load(Runner.POINTER, p.profile.gear(Runner.POINTER).found);
+            case COLLECTOR:
+                return p.load(Runner.COLLECTOR, p.profile.gear(Runner.COLLECTOR).found);
             default:
-                return p.load(Runner.COLLECTOR, 2);
+                return true;
         }
     }
 
@@ -443,6 +525,8 @@ final class SessionService {
             member.worker = new Worker();
             member.name = unique("worker-1", member);
             member.nextProfile = Profile.values()[random.nextInt(Profile.values().length)];
+            member.fresh = false;
+            member.team = template.teams ? smaller(member) : 0;
             members.add(member);
             dirty = true;
         } else if (workers > wanted) {
@@ -474,6 +558,15 @@ final class SessionService {
             p.rounds[0]++;
             tell(p, now);
         }
+        int own = p.profile.own.ordinal();
+        if (p.rounds[own] < p.profile.spare) {
+            if (p.ownAt == 0) p.ownAt = now + p.profile.spareMillis;
+            else if (now >= p.ownAt) {
+                p.ownAt = 0;
+                p.rounds[own]++;
+                tell(p, now);
+            }
+        } else p.ownAt = 0;
         drive(p, now);
         collect(p, now);
     }
@@ -489,8 +582,9 @@ final class SessionService {
     /** 자리가 꽉 찼으면 다음 틱에 다시 해 본다. */
     private void attach(Member p, long now) {
         if (members.stream().filter(each -> each.playing).count() >= MAX_ACTIVE) return;
+        p.firm = !p.resume;
         if (!p.resume) p.reset();
-        p.resume = false;
+        p.resume = p.fresh = false;
         stand(p, opening(p));
         p.playing = p.alive = true;
         p.guardUntil = now + GUARD_MILLIS;
@@ -509,26 +603,15 @@ final class SessionService {
         p.deaths++;
         p.foe = null;
         p.restartAt = now + RESTART_MILLIS;
-        if (by != null && nextRoundAt == 0) by.kills++;
+        if (by != null && nextRoundAt == 0) {
+            by.kills++;
+            teamKills[by.team]++;
+        }
         resolver.events.add(Json.of("kill").put("id", p.id).put("name", p.name).put("by", by == null ? 0 : by.id).put("who", by == null ? "" : by.name));
         dirty = true;
     }
 
     // ---------------------------------------------------------------- 이동
-
-    /** 위나 아래에 있는 북마크 줄로 옮긴다. 그 줄에 설 자리가 없으면 다음 북마크를 본다. */
-    private void hop(Member p, int way, long now) {
-        if (!p.alive || way == 0 || now < p.hopAt || now < p.suspendedUntil) return;
-        for (int row : document.marksFrom(Document.rowOf(p.y), way)) {
-            int x = document.perch(row, p.x);
-            if (x < 0) continue;
-            stand(p, new double[] {x, Document.middle(row)});
-            p.hopAt = now + HOP_MILLIS;
-            broadcast(Json.of("place").put("id", p.id).put("x", p.x).put("y", p.y).put("why", ""));
-            dirty = true;
-            return;
-        }
-    }
 
     private void drive(Member p, long now) {
         if (p.dx == 0 && p.dy == 0) return;
@@ -565,6 +648,7 @@ final class SessionService {
 
     /** 몇 군데 골라 보고 남과 알맞게 떨어진 곳을 쓴다. 너무 멀면 서로 찾아다니기만 하게 된다. */
     private double[] opening(Member member) {
+        if (member.team != 0) return document.base(member.team);
         double[] best = document.opening();
         double bestGap = -Document.W;
         for (int i = 0; i < 12; i++) {
@@ -599,7 +683,7 @@ final class SessionService {
         for (Member p : members) {
             if (p.worker != null || p.connection != null || p.playing) list.add(p.describe(now));
         }
-        broadcast(Json.of("roster").put("members", list));
+        broadcast(Json.of("roster").put("members", list).put("sides", sides()));
     }
 
     private void log(String level, String text) {

@@ -25,6 +25,8 @@ final class Document {
     private static final int QUIET_MILLIS = 7_000;
     /** 벽이던 자리에 사람이 있으면 이 둘레는 채우지 않는다. 길까지 나갈 틈이 남는다. */
     private static final int ASIDE = 46;
+    /** 팀전 지도에서 진영이 차지하는 너비. */
+    private static final int HOME = 32;
 
     final Template template;
     final int firstLine;
@@ -34,8 +36,6 @@ final class Document {
     private final long[][] editedAt = new long[ROWS][COLS];
     private final Random random;
     private final List<String> recent = new ArrayList<>();
-    /** 북마크가 붙은 줄. 위에서 아래로. */
-    private final List<Integer> marks = new ArrayList<>();
 
     Document(Template template, int seed) {
         this.template = template;
@@ -47,10 +47,10 @@ final class Document {
             case INDENT: laySteps(); break;
             case LOGS:   layRecords(); break;
             case CALLBACK: layNests(); break;
+            case WAREHOUSE: layWarehouse(); break;
             default:     layBlocks(); break;
         }
         for (int r = 0; r < ROWS; r++) origin[r] = grid[r].clone();
-        placeMarks();
     }
 
     // ---------------------------------------------------------------- 물리
@@ -170,16 +170,6 @@ final class Document {
         return steps;
     }
 
-    /** 그 줄에서 x와 가장 가까운 설 자리. 없으면 -1. */
-    int perch(int row, double x) {
-        int col = colOf(x);
-        for (int away = 0; away < COLS; away++) {
-            if (standable(row, col - away)) return (col - away) * CELL_W;
-            if (standable(row, col + away)) return (col + away) * CELL_W;
-        }
-        return -1;
-    }
-
     /** 닿은 곳에서 가장 가까운 설 자리. [x, y], 가까이에 없으면 null. */
     double[] nearest(double x, double y) {
         double[] best = null;
@@ -195,14 +185,6 @@ final class Document {
         return best;
     }
 
-    /** 지금 줄에서 위(-1)나 아래(1)로 가장 가까운 북마크부터 차례로. */
-    List<Integer> marksFrom(int row, int way) {
-        List<Integer> next = new ArrayList<>();
-        for (int mark : marks) if ((mark - row) * way > 1) next.add(mark);
-        if (way < 0) java.util.Collections.reverse(next);
-        return next;
-    }
-
     /** 아무 데나 설 자리 하나. [x, y] */
     double[] opening() {
         while (true) {
@@ -216,7 +198,7 @@ final class Document {
         for (char[] row : grid) now.add(new String(row));
         for (char[] row : origin) first.add(new String(row));
         return Json.of("terrain").put("firstLine", firstLine).put("branch", template.branch).put("file", template.file)
-                .put("rows", first).put("now", now).put("marks", marks);
+                .put("rows", first).put("now", now);
     }
 
     /** 고르는 화면에 쓸 작은 그림. 두 칸을 하나로 줄인다. */
@@ -233,12 +215,60 @@ final class Document {
     /** 금이 놓일 자리. 겹겹이 둘러싼 지도에서는 절반쯤이 한가운데에 놓인다. */
     double[] deposit() {
         double[] spot = opening();
+        // 팀전에서는 진영 안에 놓지 않는다. 나와서 다퉈야 한다.
+        if (template.teams) while (spot[0] < HOME * CELL_W || spot[0] > W - HOME * CELL_W) spot = opening();
         if (template != Template.CALLBACK || random.nextBoolean()) return spot;
         while (Math.abs(spot[0] - W / 2.0) > 90 || Math.abs(spot[1] - H / 2.0) > 40) spot = opening();
         return spot;
     }
 
+    /** 팀이 서는 자리. 첫째 팀은 왼쪽 끝 방, 둘째 팀은 오른쪽 끝 방이다. */
+    double[] base(int team) {
+        while (true) {
+            int row = 13 + random.nextInt(21), col = 2 + random.nextInt(19);
+            if (team == 2) col = COLS - col;
+            if (standable(row, col)) return new double[] {col * CELL_W, middle(row)};
+        }
+    }
+
     // ---------------------------------------------------------------- 글자로 미로 짓기
+
+    /**
+     * 팀전용 창고. 늘 같은 짜임이고 왼쪽과 오른쪽이 같아서 어느 편도 유리하지 않다.
+     *   위: 끝까지 트인 긴 길. 가운데: 상자가 쌓인 넓은 창고. 아래: 벽으로 나뉜 좁은 방들.
+     * 진영마다 나가는 길이 셋이고, 세 길은 창고 벽의 문으로 이어진다.
+     */
+    private void layWarehouse() {
+        // [첫 줄, 줄 수, 첫 칸, 끝 칸]. 오른쪽 절반은 뒤집어 놓는다.
+        int[][] walls = {
+                {12, 9, 23, 31}, {25, 9, 23, 31},
+                {9, 2, 23, 52}, {9, 2, 64, 80},
+                {35, 2, 23, 38}, {35, 2, 50, 78},
+                {16, 2, 7, 17}, {29, 2, 7, 17},
+                {2, 3, 38, 48}, {5, 2, 60, 72},
+                {13, 3, 40, 51}, {13, 3, 62, 73}, {19, 3, 44, 55}, {18, 2, 66, 76}, {26, 3, 38, 49}, {30, 3, 54, 65}, {25, 2, 60, 70}, {30, 3, 72, 81},
+                {37, 3, 33, 38}, {41, 2, 23, 48}, {41, 2, 56, 72}, {43, 3, 40, 46}, {37, 3, 60, 66}, {44, 2, 64, 70},
+        };
+        for (int[] wall : walls) {
+            for (int row = wall[0]; row < wall[0] + wall[1]; row++) {
+                write(row, wall[2], wall[3]);
+                write(row, COLS - wall[3], COLS - wall[2]);
+            }
+        }
+        for (int row = 21; row < 27; row++) {
+            if (row == 23) Arrays.fill(grid[row], 80, 96, '=');
+            else write(row, 80, 96);
+        }
+        for (int row = 2; row < 5; row++) write(row, 82, 94);
+        for (int row = 41; row < 44; row++) write(row, 82, 94);
+        put(0, "<<<<<<< HEAD");
+        put(ROWS - 1, ">>>>>>> feature/warehouse");
+        mend();
+    }
+
+    private void put(int row, String text) {
+        for (int i = 0; i < text.length(); i++) grid[row][i] = text.charAt(i);
+    }
 
     /** 같은 열에서 끊기는 짧은 묶음을 줄 맞춰 늘어놓는다. 위아래로 곧은 길이 생겨 바둑판이 된다. */
     private void layTables() {
@@ -423,16 +453,6 @@ final class Document {
         }
         for (int steps : distances(from / COLS, from % COLS)) if (steps >= 0) reached++;
         return wanted == reached;
-    }
-
-    /** 여덟 줄쯤마다 넉넉히 빈 줄 하나에 북마크를 붙인다. */
-    private void placeMarks() {
-        for (int row = 2; row < ROWS; row++) {
-            if (!marks.isEmpty() && row - marks.get(marks.size() - 1) < 7) continue;
-            int room = 0;
-            for (int col = 0; col < COLS; col++) if (standable(row, col)) room++;
-            if (room > 30) marks.add(row);
-        }
     }
 
     /** from부터 to 앞까지 코드로 채운다. 한 줄로 모자라면 이어 붙인다. */

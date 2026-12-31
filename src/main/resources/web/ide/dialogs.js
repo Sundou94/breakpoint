@@ -1,8 +1,12 @@
 import { CHASSIS, drawPerson } from '../canvas/marks.js';
-import { ITEMS } from '../client.js';
+import { drawPortrait } from '../canvas/portraits.js';
+import { ITEMS, TEAMS } from '../client.js';
 import { C, FONT } from './ui.js';
 
-/** 이름, 직업, 아이템을 고르는 창(Run/Debug Configurations). 열어 둔 동안은 자리를 비운 것이 된다. */
+/**
+ * 직업, 팀, 아이템, 이름을 고르는 창(Run/Debug Configurations).
+ * 방에 처음 들어가면 먼저 뜨고, 고르고 나야 자리에 선다. 게임 중에도 열 수 있으며 그동안은 자리를 비운 것이 된다.
+ */
 
 const SLOTS = 2;
 const number = (text, most) => Math.max(0, Math.min(most, Number(text) || 0));
@@ -11,8 +15,12 @@ export class Dialogs {
   constructor(ui, game, input) {
     Object.assign(this, { ui, game, input });
     this.open = false;
+    /** 방에 들어왔지만 아직 고르지 않았다. 숨겼다 돌아와도 이어서 고른다. */
+    this.choosing = false;
+    this.team = 0;
+    this.name = '';
     const saved = localStorage.getItem('breakpoint.setup')?.split(',');
-    this.chassis = saved ? number(saved[0], CHASSIS.length - 1) : Math.floor(Math.random() * CHASSIS.length);
+    this.chassis = saved ? number(saved[0], CHASSIS.length - 1) : 0;
     this.items = saved ? [...new Set(saved.slice(1, 1 + SLOTS).map((n) => number(n, ITEMS.length - 1)))] : [6, 1];
   }
 
@@ -24,13 +32,29 @@ export class Dialogs {
   edit() {
     this.open = true;
     this.before = [this.chassis, this.items];
-    this.input.open('name', this.game.mine?.name || this.game.name || '', 12, () => this.apply());
+    this.name = this.game.mine?.name || this.game.name || '';
+    this.team = this.choosing ? 0 : this.game.mine?.team || 0;
+    this.input.close();
   }
 
+  /** 방에 막 들어왔을 때. */
+  choose() {
+    this.choosing = true;
+    this.edit();
+  }
+
+  /** 고른 것을 되돌리고 닫는다. */
   close() {
     if (!this.open) return;
     [this.chassis, this.items] = this.before;
     this.leave();
+  }
+
+  /** 처음 고르는 중에 그만두면 방에서 나간다. */
+  cancel() {
+    const quit = this.choosing;
+    this.close();
+    if (quit) this.game.leave();
   }
 
   leave() {
@@ -38,12 +62,33 @@ export class Dialogs {
     this.input.close();
   }
 
+  take() {
+    if (this.input.is('name')) this.name = this.input.element.value.trim();
+  }
+
   apply() {
-    const { game } = this, name = this.input.element.value.trim() || game.mine?.name || game.name || '';
+    const { game } = this;
+    this.take();
+    const name = this.name || game.mine?.name || game.name || '';
     localStorage.setItem('breakpoint.setup', this.setup);
     if (name !== game.mine?.name) localStorage.setItem('breakpoint.name', name);
+    if (game.room?.teams && (this.choosing || this.team !== game.mine?.team)) game.send(`team ${this.team}`);
     game.configure(name, this.setup);
+    this.choosing = false;
     this.leave();
+  }
+
+  /** 라운드 사이에 직업만 바꾼다. 다음 라운드부터 그 직업이고, 이긴 횟수는 그대로다. */
+  swap(chassis) {
+    this.chassis = chassis;
+    localStorage.setItem('breakpoint.setup', this.setup);
+    this.game.configure(this.game.mine?.name || this.game.name, this.setup);
+  }
+
+  key(code) {
+    if (/^(Digit|Numpad)[1-3]$/.test(code)) this.chassis = Number(code.slice(-1)) - 1;
+    else if (code === 'ArrowRight' || code === 'ArrowLeft') this.chassis = (this.chassis + (code === 'ArrowRight' ? 1 : CHASSIS.length - 1)) % CHASSIS.length;
+    else if (code === 'Enter' || code === 'NumpadEnter') this.apply();
   }
 
   toggleItem(i) {
@@ -62,53 +107,86 @@ export class Dialogs {
   }
 
   draw(w, h, now) {
-    const { ui, input } = this, dw = Math.min(780, w - 24), dh = 540, side = 176;
-    const { x, y } = this.window('Run/Debug Configurations', w, h, dw, dh);
-    ui.text('Application', x + 18, y + 60, C.faint, FONT.small);
-    CHASSIS.forEach((c, i) => {
-      const ry = y + 74 + i * 52, on = this.chassis === i;
-      if (on) ui.rect(x + 10, ry, side - 20, 48, C.select, 5);
-      else if (ui.over(x + 10, ry, side - 20, 48)) ui.rect(x + 10, ry, side - 20, 48, '#323438', 5);
-      drawPerson(ui.ctx, x + 32, ry + 24, { chassis: i, weapon: 0, angle: 330, walk: 0, moving: false, color: on ? '#e3e5ea' : C.soft });
-      ui.text(c.name, x + 58, ry + 24, C.text, on ? FONT.bold : FONT.ui);
-      ui.hit(x + 10, ry, side - 20, 48, { cursor: 'pointer', onClick: () => { this.chassis = i; } });
-    });
-    ui.rect(x + side, y + 40, 1, dh - 40, C.line);
+    const { ui } = this, teams = Boolean(this.game.room?.teams), dw = Math.min(740, w - 24), dh = teams ? 556 : 516;
+    const { x, y } = this.window('Run/Debug Configurations', w, h, dw, dh), left = x + 24, wide = dw - 48;
+    let top = y + 54;
+    this.nameRow(left, top, now);
+    if (teams) this.teamRow(left, top += 40, wide);
+    this.cards(left, top + 44, wide, now);
+    this.tasks(left, top + 258, wide);
+    const right = left + wide, low = y + dh - 41;
+    ui.text(this.choosing ? '1, 2, 3으로 고르고 Enter로 시작' : '쏘거나 맞은 뒤라면 다음에 설 때부터 바뀜', left, low + 14, C.faint, FONT.small);
+    ui.button(this.choosing ? 'Run' : 'OK', right - 76, low, { primary: true, w: 76, onClick: () => this.apply() });
+    ui.button('Cancel', right - 162, low, { w: 76, onClick: () => this.cancel() });
+  }
 
-    const left = x + side + 24, right = x + dw - 24, role = CHASSIS[this.chassis], form = left;
-    ui.text('Name:', form, y + 69, C.soft);
-    ui.rect(form + 72, y + 54, 260, 30, C.editor, 4);
-    ui.frame(form + 72, y + 54, 260, 30, C.accent, 4, 2);
-    if (input.is('name')) input.draw(ui, form + 82, y + 69, 240, FONT.ui, now);
-    ui.hit(form + 72, y + 54, 260, 30, { cursor: 'text', onClick: () => input.element.focus() });
-    ui.text(role.name, form, y + 108, C.text, FONT.title);
-    ui.text(role.note, form + 72, y + 108, C.soft, FONT.small);
-    [['체력', role.hp, 130], ['속도', role.speed, 100], ['공격력', role.force, 120], ['던지기', role.reach, 140]].forEach(([name, value, max], i) => {
-      const ry = y + 134 + i * 20, bar = Math.min(260, right - form - 130);
-      ui.text(name, form, ry, C.soft);
-      ui.rect(form + 72, ry - 3, bar, 6, C.editor, 3);
-      ui.rect(form + 72, ry - 3, (bar * value) / max, 6, '#6f737a', 3);
-      ui.text(value, form + bar + 88, ry);
-    });
+  nameRow(x, y, now) {
+    const { ui, input } = this, on = input.is('name');
+    ui.text('Name:', x, y + 15, C.soft);
+    ui.rect(x + 72, y, 260, 30, C.editor, 4);
+    ui.frame(x + 72, y, 260, 30, on ? C.accent : '#4e5157', 4, on ? 2 : 1);
+    if (on) input.draw(ui, x + 82, y + 15, 240, FONT.ui, now);
+    else ui.text(this.name || '여기에 이름 쓰기', x + 82, y + 15, this.name ? C.text : C.faint, FONT.ui, 240);
+    ui.hit(x + 72, y, 260, 30, { cursor: 'text', onClick: () => { if (!on) input.open('name', this.name, 12, () => this.apply()); } });
+  }
 
-    ui.text('Before launch', left, y + 246, C.text, FONT.bold);
-    ui.text(`아이템 ${this.items.length}/${SLOTS}개, 다시 시작할 때마다 한 번씩`, left + 100, y + 246, C.faint, FONT.small);
-    const cw = (right - left - 10) / 2;
+  /** 브랜치 두 개가 두 팀이다. */
+  teamRow(x, y) {
+    const { ui, game } = this;
+    ui.text('Branch:', x, y + 15, C.soft);
+    let left = x + 72;
+    TEAMS.forEach((name, i) => {
+      if (!i && !this.choosing) return;
+      const count = game.players.filter((p) => p.team === i && p.id !== game.me && (p.bot || !p.away)).length, label = i ? `${name}  ${count}명` : '자동', wide = ui.measure(label) + 48, on = this.team === i;
+      ui.rect(left, y, wide, 30, on ? '#2e3a52' : ui.over(left, y, wide, 30) ? '#323438' : C.editor, 5);
+      ui.frame(left, y, wide, 30, on ? C.accent : C.edge, 5);
+      ui.icon(i ? 'branch' : 'rerun', left + 10, y + 7, on ? C.text : C.soft);
+      ui.text(label, left + 33, y + 15);
+      ui.hit(left, y, wide, 30, { cursor: 'pointer', tip: i ? '사람 수가 너무 차이 나면 적은 쪽으로 들어감' : '사람이 적은 쪽으로', onClick: () => { this.team = i; } });
+      left += wide + 8;
+    });
+  }
+
+  /** 직업 세 가지. 왼쪽은 얼굴, 오른쪽은 전장에 서는 모습을 키운 것이다. */
+  cards(x, y, w, now) {
+    const { ui } = this, cw = (w - 20) / 3, ch = 196;
+    CHASSIS.forEach((role, i) => {
+      const cx = x + i * (cw + 10), on = this.chassis === i;
+      ui.rect(cx, y, cw, ch, on ? '#2e3a52' : ui.over(cx, y, cw, ch) ? '#323438' : C.editor, 6);
+      ui.frame(cx, y, cw, ch, on ? C.accent : C.edge, 6, on ? 2 : 1);
+      drawPortrait(ui.ctx, i, Math.round(cx + 14), y + 14, 3);
+      ui.ctx.save();
+      ui.ctx.translate(cx + cw - 44, y + 60);
+      ui.ctx.scale(2, 2);
+      drawPerson(ui.ctx, 0, 0, { chassis: i, weapon: role.gun, angle: on ? 270 + Math.sin(now / 900) * 40 : 270, walk: 0, moving: false, color: on ? '#eceef2' : '#a9b7c6' });
+      ui.ctx.restore();
+      ui.text(i + 1, cx + cw - 20, y + 18, C.faint, FONT.small);
+      ui.text(role.role, cx + 92, y + 40, C.text, FONT.title);
+      ui.text(role.name, cx + 92, y + 60, C.soft, FONT.small);
+      ui.text(role.note, cx + 16, y + 100, C.text, FONT.small, cw - 28);
+      [...role.facts, ['체력 / 속도', `${role.hp} / ${role.speed}`]].forEach(([name, value], k) => {
+        ui.text(name, cx + 16, y + 122 + k * 18, C.faint, FONT.small);
+        ui.text(value, cx + 84, y + 122 + k * 18, C.soft, FONT.small, cw - 94);
+      });
+      ui.hit(cx, y, cw, ch, { cursor: 'pointer', onClick: () => { this.chassis = i; } });
+    });
+  }
+
+  tasks(x, y, w) {
+    const { ui } = this, cw = (w - 10) / 2;
+    ui.text('Before launch', x, y, C.text, FONT.bold);
+    ui.text(`아이템 ${this.items.length}/${SLOTS}개, 다시 설 때마다 한 번씩`, x + 100, y, C.faint, FONT.small);
     ITEMS.forEach((item, i) => {
-      const cx = left + (i % 2) * (cw + 10), cy = y + 262 + Math.floor(i / 2) * 54, on = this.items.includes(i);
-      ui.rect(cx, cy, cw, 48, on ? '#2e3a52' : ui.over(cx, cy, cw, 48) ? '#323438' : C.editor, 5);
-      ui.frame(cx, cy, cw, 48, on ? C.accent : C.edge, 5);
-      ui.rect(cx + 12, cy + 16, 16, 16, on ? C.accent : C.panel, 3);
-      if (on) ui.icon('check', cx + 12, cy + 16, '#ffffff');
-      else ui.frame(cx + 12, cy + 16, 16, 16, '#6f737a', 3);
-      ui.icon(item.icon, cx + 38, cy + 16, C.soft);
-      ui.text(item.name, cx + 64, cy + 16, C.text, FONT.ui, cw - 70);
-      ui.text(item.note, cx + 64, cy + 34, on ? '#b4b8bf' : C.faint, FONT.small, cw - 70);
-      ui.hit(cx, cy, cw, 48, { cursor: 'pointer', onClick: () => this.toggleItem(i) });
+      const cx = x + (i % 2) * (cw + 10), cy = y + 14 + Math.floor(i / 2) * 36, on = this.items.includes(i);
+      ui.rect(cx, cy, cw, 32, on ? '#2e3a52' : ui.over(cx, cy, cw, 32) ? '#323438' : C.editor, 5);
+      ui.frame(cx, cy, cw, 32, on ? C.accent : C.edge, 5);
+      ui.rect(cx + 10, cy + 8, 16, 16, on ? C.accent : C.panel, 3);
+      if (on) ui.icon('check', cx + 10, cy + 8, '#ffffff');
+      else ui.frame(cx + 10, cy + 8, 16, 16, '#6f737a', 3);
+      ui.icon(item.icon, cx + 36, cy + 8, C.soft);
+      ui.text(item.name, cx + 60, cy + 16);
+      ui.text(item.note, cx + 160, cy + 16, on ? '#b4b8bf' : C.faint, FONT.small, cw - 166);
+      ui.hit(cx, cy, cw, 32, { cursor: 'pointer', onClick: () => this.toggleItem(i) });
     });
-
-    ui.text('쏘거나 맞은 뒤라면 다음 시작부터 바뀜', left, y + dh - 27, C.faint, FONT.small);
-    ui.button('OK', right - 76, y + dh - 41, { primary: true, w: 76, onClick: () => this.apply() });
-    ui.button('Cancel', right - 162, y + dh - 41, { w: 76, onClick: () => this.close() });
   }
 }
