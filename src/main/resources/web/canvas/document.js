@@ -9,6 +9,8 @@ export class World {
     this.branch = message.branch;
     this.file = message.file;
     this.firstLine = message.firstLine;
+    /** 팀전의 A, B 구역. */
+    this.sites = message.sites || [];
     this.rows = message.rows.map((row) => [...row]);
     this.cols = this.rows[0].length;
     this.w = this.cols * CELL_W;
@@ -23,6 +25,8 @@ export class World {
     /** 처음과 달라진 줄. 버전 관리의 변경 표시로 보인다. */
     this.changed = new Set();
     this.rows.forEach((row, j) => this.compare(j));
+    /** 총알에 깎인 글자. "줄,칸"마다 1이나 2. */
+    this.chips = new Map(message.chips.map(([row, col, level]) => [`${row},${col}`, level]));
   }
 
   /** 낱말 사이 한 칸도 막힌 것으로 친다. 서버의 Document.filled와 같다. */
@@ -59,6 +63,7 @@ export class World {
   /** 지워졌던 글자 하나가 다시 채워진다. */
   type(row, col, ch) {
     this.rows[row][col] = ch;
+    this.chips.delete(`${row},${col}`);
     this.compare(row);
   }
 
@@ -69,9 +74,29 @@ export class World {
       if (ch === ' ' || dx * dx + dy * dy > r * r) return;
       gone.push({ ch, color: this.colors[j][i], x: i * CELL_W + 2, y: j * CELL_H + 6 });
       row[i] = ' ';
+      this.chips.delete(`${j},${i}`);
       this.changed.add(j);
     }));
     return gone;
+  }
+
+  /** 글자 하나가 깎인다. 3이면 떨어져 나간다. */
+  chip(row, col, level) {
+    const g = { ch: this.rows[row][col], color: this.colors[row][col], x: col * CELL_W + 2, y: row * CELL_H + 6, gone: level === 3 };
+    if (!g.gone) this.chips.set(`${row},${col}`, level);
+    else this.type(row, col, ' ');
+    return g;
+  }
+
+  /** 깎인 글자. 제자리에 그대로 있고 이가 빠진 듯 조각만 없다. */
+  drawChipped(ctx, ch, x, mid, cell, line, level, seed) {
+    ctx.save();
+    ctx.beginPath();
+    const w = cell / 4, h = 3;
+    for (let j = 0; j * h < line; j++) for (let i = 0; i < 4; i++) if ((i * 7 + j * 5 + i * j + seed) % 5 >= level) ctx.rect(x + i * w, mid - line / 2 + j * h, w, h);
+    ctx.clip();
+    ctx.fillText(ch, x, mid);
+    ctx.restore();
   }
 
   /** 그 줄에서 글자가 끝나는 칸. */
@@ -93,9 +118,15 @@ export class World {
           i++;
           continue;
         }
-        const start = i;
+        const start = i, level = this.chips.size && this.chips.get(`${j},${i}`);
+        if (level) {
+          ctx.fillStyle = colors[i];
+          this.drawChipped(ctx, row[i], x + i * cell, mid, cell, line, level, i + j * 3);
+          i++;
+          continue;
+        }
         let run = '';
-        while (i < row.length && row[i] !== ' ' && colors[i] === colors[start]) run += row[i++];
+        while (i < row.length && row[i] !== ' ' && colors[i] === colors[start] && !(this.chips.size && this.chips.has(`${j},${i}`))) run += row[i++];
         ctx.fillStyle = colors[start];
         ctx.fillText(run, x + start * cell, mid);
       }

@@ -1,5 +1,6 @@
 import { gear, ITEMS, TEAMS, WEAPONS } from '../client.js';
 import { CHASSIS } from '../canvas/marks.js';
+import { health, LOW } from '../canvas/surface.js';
 import { Dialogs } from './dialogs.js';
 import { C, FONT } from './ui.js';
 import { Welcome } from './welcome.js';
@@ -27,7 +28,12 @@ const KEYS = [
 ];
 /** 숨긴 동안 같은 자리에 보이는 것. */
 const MEMBERS = ['start()', 'submit(Runnable)', 'join(Connection, String, …)', 'leave(Connection)', 'command(Member, String, …)', 'configure(Member, String, …)', 'tick(long)', 'attach(Member, long)', 'flush(long)'];
-const KEYS_H = 40 + KEYS.length * 20;
+/** 팀전에서만 쓰는 단축키. */
+const TEAM_KEYS = [...KEYS.slice(0, 4), ['설치, 해제', 'E 누르고 있기'], ...KEYS.slice(4)];
+const BANNER = 30;
+const clock = (ms) => `${Math.floor(Math.max(0, ms) / 60000)}:${String(Math.floor(Math.max(0, ms) / 1000) % 60).padStart(2, '0')}`;
+/** 팀전 라운드가 끝난 까닭. 순서와 상관없이 서버의 Rollout과 같은 말을 쓴다. */
+const REASONS = { shipped: '설치 성공', reverted: '해제 성공', timeout: '시간 종료', cleared: '상대 전멸' };
 const LEVEL = { info: ['INFO ', C.green], warn: ['WARN ', C.yellow], error: ['ERROR', C.red] };
 
 export class Shell {
@@ -99,6 +105,10 @@ export class Shell {
     }
   }
 
+  get keymap() {
+    return this.game.room?.teams ? TEAM_KEYS : KEYS;
+  }
+
   get inArena() {
     return this.tab === this.arena && this.playing && Boolean(this.game.room);
   }
@@ -133,7 +143,7 @@ export class Shell {
   // ---------------------------------------------------------------- 전체 배치
 
   draw(w, h, now, dpr) {
-    const { ui } = this;
+    const { ui } = this, keysH = 40 + this.keymap.length * 20;
     ui.begin();
     ui.rect(0, 0, w, h, C.panel);
     if (!this.hidden && !this.game.room) {
@@ -148,13 +158,13 @@ export class Shell {
     this.titleBar(w);
     this.stripes(w, h);
     // 단축키는 프로젝트 창 아래에 둔다. 프로젝트 창이 없으면 순위 아래로 간다.
-    const low = TITLE + high - KEYS_H;
+    const low = TITLE + high - keysH;
     if (treeW) {
-      this.tree(STRIPE, TITLE, treeW, high - KEYS_H);
+      this.tree(STRIPE, TITLE, treeW, high - keysH);
       this.keys(STRIPE, low, treeW);
     }
     this.editor(editor, now, dpr);
-    if (rightW) this[this.hidden || this.right === 'gradle' ? 'gradle' : 'notifications'](w - STRIPE - rightW, TITLE, rightW, treeW ? high : high - KEYS_H);
+    if (rightW) this[this.hidden || this.right === 'gradle' ? 'gradle' : 'notifications'](w - STRIPE - rightW, TITLE, rightW, treeW ? high : high - keysH);
     if (rightW && !treeW) this.keys(w - STRIPE - rightW, low, rightW);
     if (toolH) this.toolWindow(STRIPE, h - STATUS - toolH, w - STRIPE * 2, toolH, now);
     this.statusBar(w, h, now);
@@ -333,11 +343,11 @@ export class Shell {
 
   /** 프로젝트 창 아래에 붙은 작은 도구 창. 숨기면 같은 크기의 Structure 창이 된다. */
   keys(x, y, w) {
-    const { ui } = this;
-    ui.rect(x, y, w, KEYS_H, C.panel);
+    const { ui } = this, keysH = 40 + this.keymap.length * 20;
+    ui.rect(x, y, w, keysH, C.panel);
     ui.rect(x, y, w, 1, C.line);
     ui.text(this.hidden ? 'Structure' : 'Keymap', x + 14, y + 19, C.text, FONT.bold);
-    ui.clip(x, y, w, KEYS_H, () => {
+    ui.clip(x, y, w, keysH, () => {
       if (this.hidden && !this.arena.endsWith('.java')) ui.text('Nothing to show', x + 16, y + 44, C.faint);
       else if (this.hidden) {
         MEMBERS.forEach((name, i) => {
@@ -347,7 +357,7 @@ export class Shell {
           ui.text(name, x + 38, mid, C.text, FONT.ui, w - 46);
         });
       } else {
-        KEYS.forEach(([name, key], i) => {
+        this.keymap.forEach(([name, key], i) => {
           const mid = y + 44 + i * 20;
           ui.text(name, x + 16, mid, C.soft, FONT.small);
           ui.text(key, x + w - 14 - ui.measure(key, FONT.small), mid, '#bcbec4', FONT.small);
@@ -411,12 +421,55 @@ export class Shell {
     const body = { x: area.x, y: area.y + TABS + 1, w: area.w, h: area.h - TABS - 1 };
     this.body = body;
     if (this.inArena) {
+      if (this.game.rollout) {
+        this.banner(body, performance.now());
+        body.y += BANNER;
+        body.h -= BANNER;
+      }
       this.field.draw(ui.ctx, body);
       ui.hit(body.x, body.y, body.w, body.h, { cursor: 'text', arena: true, onDown: () => { if (this.input.is('chat')) this.input.close(); this.actions.press(true); }, onWheel: (dy, dx) => this.field.pan(-dx, -dy) });
       this.inspections(body);
       this.scrollbar(body);
     } else this.listing(body, this.tab);
     ui.rect(area.x, area.y + area.h - 1, area.w, 1, C.line);
+  }
+
+  /** 팀전 안내. 편집기 위에 붙는 알림 띠처럼 보인다. 지금 할 일, 남은 시간, 살아 있는 사람 수를 보인다. */
+  banner(body, now) {
+    const { ui, game } = this, { rollout } = game, me = game.mine, live = rollout.state === 'LIVE', mid = body.y + BANNER / 2, right = body.x + body.w - 16;
+    ui.rect(body.x, body.y, body.w, BANNER, live ? '#3d3223' : '#25324d');
+    if (!me) return;
+    let x = body.x + 16;
+    if (!rollout.running) {
+      ui.icon('branch', x, mid - 8, C.soft);
+      ui.text('상대 팀을 기다리는 중. 두 팀에 한 명씩 있으면 시작. 위쪽 벌레 아이콘으로 연습 상대 부르기', x + 24, mid, C.text, FONT.ui, body.w - 60);
+      return;
+    }
+    const alive = (team) => game.players.filter((p) => p.team === team && p.alive).length;
+    const timer = clock(rollout.endsAt - now), count = `공격 ${alive(rollout.attackers)} : ${alive(3 - rollout.attackers)} 수비`;
+    let end = right - ui.measure('0:00', FONT.title);
+    if (!game.result) ui.text(timer, end, mid, live ? '#f0a45c' : C.text, FONT.title);
+    end -= ui.measure(count, FONT.bold) + 22;
+    ui.text(count, end, mid, C.text, FONT.bold);
+    ui.icon(live ? 'warn' : 'branch', x, mid - 8, live ? C.yellow : C.blue);
+    x += 24;
+    x += ui.text(game.attacking ? '공격' : '수비', x, mid, C.text, FONT.bold) + 12;
+    ui.text(this.orders(rollout, me), x, mid, C.text, FONT.ui, end - x - 16);
+  }
+
+  /** 지금 내가 할 일 한 줄. */
+  orders(rollout, me) {
+    const { game, field } = this, attack = game.attacking;
+    if (game.result) return '라운드 끝';
+    if (!me.alive) {
+      const seen = field.watching && game.find(field.eye);
+      return seen && seen !== me ? `다음 라운드에 다시 시작. 지켜보는 사람: ${seen.name} (A, D로 바꾸기)` : '쓰러짐. 다음 라운드에 다시 시작';
+    }
+    if (rollout.busy === me.id) return `${attack ? '설치' : '해제'}하는 중. 떼거나 움직이면 처음부터`;
+    if (rollout.state === 'LIVE') return attack ? `${rollout.site} 구역에 설치됨. 시간이 다 될 때까지 지키기` : `${rollout.site} 구역에 설치됨. 옆에 서서 E를 5초 누르면 해제`;
+    if (!attack) return 'A와 B 구역에 설치하지 못하게 막기';
+    if (rollout.state === 'LOOSE') return '떨어진 패키지 줍기';
+    return rollout.holder === me.id ? '내가 패키지를 들고 있음. A나 B 구역에서 E를 3초 누르면 설치' : `패키지를 든 ${game.find(rollout.holder)?.name || '우리 편'}, A나 B 구역까지 지키기`;
   }
 
   listing(body, path) {
@@ -439,14 +492,21 @@ export class Shell {
     });
   }
 
-  /** 오른쪽 위 검사 결과 자리: 내 황금똥, 킬, 쓰러진 횟수, 이번 판에서 이긴 라운드(팀전이면 팀의 것). */
+  /** 오른쪽 위 검사 결과 자리: 내 체력, 황금똥, 킬, 쓰러진 횟수, 이번 판에서 이긴 라운드(팀전이면 팀의 것). */
   inspections(body) {
     const { ui, game } = this, me = game.mine;
     if (!me) return;
     const cells = [['warn', `${me.gold}`, '#d6ae58'], ['check', `K ${me.kills}`, C.green], ['close', `D ${me.deaths}`, C.red], ['branch', `W ${game.sides[me.team - 1]?.wins ?? me.wins}/${game.round.wins}`, C.soft]];
     const y = body.y + 17, size = ([, text]) => ui.measure(text, FONT.bold) + 34, wide = cells.reduce((sum, cell) => sum + size(cell), 0);
-    let x = body.x + body.w - 18 - wide;
-    ui.rect(x - 10, y - 13, wide + 14, 26, C.editor, 5);
+    const part = Math.max(0, me.hp) / me.maxHp, blood = me.alive ? health(part) : C.faint, bar = 96, hp = Math.max(0, me.hp);
+    let x = body.x + body.w - 18 - wide - bar - 66;
+    ui.rect(x - 12, y - 14, wide + bar + 82, 28, C.editor, 5);
+    // 체력은 막대와 숫자가 같은 색으로 바뀐다.
+    ui.text('HP', x, y, C.soft, FONT.small);
+    ui.rect(x + 22, y - 5, bar, 10, me.alive && part < LOW ? '#7a2f35' : '#3a3d42', 3);
+    if (hp) ui.rect(x + 22, y - 5, Math.max(4, bar * part), 10, blood, 3);
+    ui.text(hp, x + 28 + bar, y, blood, FONT.title);
+    x += bar + 66;
     for (const cell of cells) {
       const [icon, text, color] = cell;
       ui.icon(icon, x, y - 8, color);
@@ -488,7 +548,7 @@ export class Shell {
     ui.icon('check', x + 24, mid - 8, C.green);
     const used = ui.text(`${name} ${decided ? '최종 승리' : '라운드 승리'}`, x + 48, mid, C.text, big, w - 280);
     this.dots(x + 60 + used, mid, won, game.round.wins);
-    const spent = `Build #${report.round} · ${Math.floor(report.seconds / 60)} min ${report.seconds % 60} sec`;
+    const spent = `${REASONS[report.reason] ? `${REASONS[report.reason]} · ` : ''}Build #${report.round} · ${Math.floor(report.seconds / 60)} min ${report.seconds % 60} sec`;
     ui.text(spent, right - ui.measure(spent, FONT.small), mid, C.faint, FONT.small);
     const columns = decided ? [['전체 킬', 'allKills', 150, C.text], ['전체 데스', 'allDeaths', 76, '#c98b8b'], ['승', 'wins', 14, C.green]]
       : [['황금똥', 'gold', 190, '#d6ae58'], ['킬', 'kills', 136, C.text], ['데스', 'deaths', 76, '#c98b8b'], ['승', 'wins', 14, C.green]];
@@ -514,16 +574,17 @@ export class Shell {
     // 다음 라운드에 쓸 직업. 고르지 않으면 쓰던 직업이 이어진다.
     const low = y + h - 86;
     ui.rect(x + 14, low - 6, w - 28, 1, C.edge);
-    ui.text('다음 라운드 직업', x + 24, low + 20, C.soft, FONT.small);
+    ui.text('다음 라운드', x + 24, low + 20, C.soft, FONT.small);
     CHASSIS.forEach((role, i) => {
-      const left = x + 130 + i * 106, on = this.dialogs.chassis === i;
-      ui.rect(left, low + 6, 98, 28, on ? '#2e3a52' : ui.over(left, low + 6, 98, 28) ? '#323438' : C.editor, 5);
-      ui.frame(left, low + 6, 98, 28, on ? C.accent : C.edge, 5);
+      const wide = Math.min(126, (w - 154) / 3 - 8), left = x + 130 + i * (wide + 8), on = this.dialogs.chassis === i;
+      ui.rect(left, low + 6, wide, 28, on ? '#2e3a52' : ui.over(left, low + 6, wide, 28) ? '#323438' : C.editor, 5);
+      ui.frame(left, low + 6, wide, 28, on ? C.accent : C.edge, 5);
       ui.text(i + 1, left + 12, low + 20, C.faint, FONT.small);
-      ui.text(role.role, left + 30, low + 20, on ? C.text : C.soft);
-      ui.hit(left, low + 6, 98, 28, { cursor: 'pointer', tip: `${i + 1} 키: ${role.note}`, onClick: () => this.dialogs.swap(i) });
+      const used = ui.text(role.name, left + 28, low + 20, on ? C.text : C.soft);
+      ui.text(role.role, left + 35 + used, low + 20, C.faint, FONT.small, wide - used - 38);
+      ui.hit(left, low + 6, wide, 28, { cursor: 'pointer', tip: `${i + 1} 키: ${role.note}`, onClick: () => this.dialogs.swap(i) });
     });
-    ui.text(`${Math.max(0, Math.ceil((game.round.nextAt - now) / 1000))}초 뒤 ${decided ? '승수를 비우고 새 판 시작' : `다음 라운드. ${game.round.wins}승을 먼저 하면 최종 승리`}`, x + 24, y + h - 27, C.faint, FONT.small);
+    ui.text(`${Math.max(0, Math.ceil((game.round.nextAt - now) / 1000))}초 뒤 ${decided ? '승수를 비우고 새 판 시작' : `다음 라운드${teams ? ', 공격과 수비 교대' : ''}. ${game.round.wins}승을 먼저 하면 최종 승리`}`, x + 24, y + h - 27, C.faint, FONT.small);
     ui.button('Close', right - 76, y + h - 41, { w: 76, onClick: () => { this.report = null; } });
   }
 
@@ -593,15 +654,21 @@ export class Shell {
       if (!p) {
         const own = side && side.team === game.mine?.team;
         ui.text(row.name, left, mid, C.text, side ? FONT.bold : FONT.ui, right - left);
-        if (own) ui.text('우리', left + ui.measure(row.name, FONT.bold) + 7, mid, C.faint, FONT.small);
-        if (side?.wins) this.dots(left + ui.measure(row.name, FONT.bold) + (own ? 36 : 8), mid, side.wins, side.wins);
+        if (side) {
+          const from = left + ui.measure(row.name, FONT.bold) + 7, what = game.rollout?.running ? (side.team === game.rollout.attackers ? '공격' : '수비') : own ? '우리' : '';
+          ui.text(what, from, mid, own ? C.blue : C.faint, FONT.small);
+          // 이긴 라운드는 팀에게는 비어 있는 D 칸에.
+          if (side.wins) this.dots(x + w - 11 - side.wins * 9, mid, side.wins, side.wins);
+        }
         if (side) [[side.kills, C.text, 36], [side.gold, '#d6ae58', 58]].forEach(([value, color, at]) => ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, color, FONT.bold));
         return;
       }
+      // 자리를 비웠거나 이번 라운드에서 쓰러진 사람은 흐리게.
+      const dim = p.away || (p.out && !p.alive);
       ui.text(row.rank, left, mid, C.faint, FONT.small);
       left += row.rank > 9 ? 20 : 14;
-      for (const [, value, color, at] of [...columns, ['', p.gold, '#d6ae58', 58]]) ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, p.away ? C.faint : color, FONT.bold);
-      const marks = sides.length ? 0 : p.wins, used = ui.text(p.name, left, mid, p.away ? C.faint : p.id === game.me ? C.text : '#bcbec4', FONT.ui, x + w - 80 - left - marks * 9);
+      for (const [, value, color, at] of [...columns, ['', p.gold, '#d6ae58', 58]]) ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, dim ? C.faint : color, FONT.bold);
+      const marks = sides.length ? 0 : p.wins, used = ui.text(p.name, left, mid, dim ? C.faint : p.id === game.me ? C.text : '#bcbec4', FONT.ui, x + w - 80 - left - marks * 9);
       if (marks) this.dots(left + used + 6, mid, marks, marks);
       ui.hit(x + 6, top, w - 12, ROW, { tip: `${row.rank}등 ${p.name}: 황금똥 ${p.gold}, 킬 ${p.kills}, 쓰러짐 ${p.deaths}, 이긴 라운드 ${p.wins}` });
     }));
@@ -657,7 +724,7 @@ export class Shell {
     const { ui, game } = this, mine = game.mine, list = mine ? [mine, ...game.players.filter((p) => p !== mine)] : game.players;
     ui.clip(b.x, b.y, b.w, b.h, () => {
       list.forEach((p, i) => {
-        const y = b.y + 5 + i * ROW, own = p === mine, state = p.alive ? (p.heldUntil > performance.now() ? 'SUSPENDED' : 'RUNNING') : p.away ? 'DETACHED' : 'WAITING';
+        const y = b.y + 5 + i * ROW, own = p === mine, state = p.alive ? (p.heldUntil > performance.now() ? 'SUSPENDED' : 'RUNNING') : p.away ? 'DETACHED' : p.out ? 'TERMINATED' : 'WAITING';
         if (own) ui.rect(b.x + 6, y, b.w - 12, ROW, C.select, 4);
         ui.icon('thread', b.x + 14, y + 4, p.alive ? C.soft : C.faint);
         const name = ui.text(`"${p.name}"`, b.x + 38, y + 12, p.alive ? C.text : C.faint, FONT.ui, 118);
@@ -751,8 +818,13 @@ export class Shell {
     const near = (side) => Math.max(side.gold, side.kills), lead = game.sides.length ? [...game.sides].sort((a, b) => near(b) - near(a))[0] : top;
     const best = near(lead), what = lead.gold >= lead.kills ? '황금똥' : '킬';
     let label = `Build #${game.round.round}: ${lead.team ? TEAMS[lead.team] : top.name} ${what} ${best}/${game.round.goal}`, part = best / game.round.goal;
+    const { rollout } = game;
+    if (rollout?.running) {
+      const left = Math.max(0, rollout.endsAt - performance.now()), live = rollout.state === 'LIVE';
+      [label, part] = [`${live ? `Installing at ${rollout.site}` : `Build #${game.round.round}`}: ${clock(left)}`, 1 - left / (live ? rollout.fuse : rollout.length)];
+    } else if (rollout) [label, part] = ['Waiting for reviewers…', 0];
     if (game.result) [label, part] = [`Build #${game.round.round} finished`, 1];
-    else if (!me.alive && back > 0) [label, part] = ['Restarting…', 1 - back / 3000];
+    else if (!me.alive && back > 0 && !me.out) [label, part] = ['Restarting…', 1 - back / 3000];
     else if (me.alive && reload > 0 && rest >= 1000) [label, part] = ['Indexing…', 1 - reload / Math.max(reload, rest)];
     ui.text(label, x - ui.measure(label, FONT.small) - 10, mid, C.soft, FONT.small);
     ui.rect(x, mid - 2, w, 4, '#4e5157', 2);

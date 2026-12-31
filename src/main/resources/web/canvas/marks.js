@@ -1,9 +1,9 @@
 /** 위에서 내려다본 작은 사람과 길에 놓인 금. 점 하나가 화면의 한 픽셀이다. */
 
 export const CHASSIS = [
-  { name: 'Inspector', role: '저격', note: '저격총 10발. 한 발에 90', hp: 90, speed: 89, gun: 1, facts: [['저격총', '1.3초에 한 발'], ['소총', '1초에 10발'], ['수류탄', '2개']] },
-  { name: 'Compiler', role: '연사', note: '라이플 20발. 빠르게 연사', hp: 100, speed: 100, gun: 0, facts: [['라이플', '1초에 3.5발'], ['소총', '1초에 15발'], ['수류탄', '2개']] },
-  { name: 'Collector', role: '수류탄', note: '수류탄 6개, 최대 12개', hp: 120, speed: 81, gun: 2, facts: [['수류탄', '0.5초마다, 1.4배 멀리'], ['소총', '1초에 10발'], ['라이플', '주워야 씀']] },
+  { name: 'Hopper', role: '저격', note: '저격총 10발. 한 발에 90', hp: 90, speed: 89, gun: 1, facts: [['저격총', '1.3초에 한 발'], ['소총', '1초에 10발'], ['수류탄', '2개']] },
+  { name: 'Linus', role: '연사', note: '라이플 20발. 빠르게 연사', hp: 100, speed: 100, gun: 0, facts: [['라이플', '1초에 3.5발'], ['소총', '1초에 15발'], ['수류탄', '2개']] },
+  { name: 'Carmack', role: '수류탄', note: '수류탄 6개, 최대 12개', hp: 120, speed: 81, gun: 2, facts: [['수류탄', '0.5초마다, 1.4배 멀리'], ['소총', '1초에 10발'], ['라이플', '주워야 씀']] },
 ];
 
 const TURNS = 48, STEPS = 4, HALF = 15;
@@ -69,10 +69,11 @@ const LOOTS = [
   ['...............', '.....ee........', 'd...eeee.......', 'ddddddddddddeee', 'dddddddddd.....', 'd...d..........', '...dd..........', '...............', '...............'],
   ['...ee....', '..e.ddd..', '....d....', '..ddddd..', '.ddedded.', '.ddddddd.', '.ddedded.', '..ddddd..', '.........'],
   ['..eeeee..', '.e.....e.', 'e..ddd..e', 'e.d...d.e', 'e.d.e.d.e', 'e.d...d.e', 'e..ddd..e', '.e.....e.', '..eeeee..'],
+  ['.........', '.ddddddd.', '.deeeeed.', '.ddddddd.', '.dcccccd.', '.dcbbbcd.', '.dcccccd.', '.ddddddd.', '.........'],
 ];
 const PAINT = { a: '#ecd08a', b: '#c79f45', c: '#8d7233', d: '#7f8b99', e: '#b9c2cc' };
 
-/** 길에 놓인 것. 금만 색이 있고 나머지는 회색이다. */
+/** 길에 놓인 것. 금만 색이 있고 나머지는 회색이다. 마지막은 팀전에서 설치하는 꾸러미. */
 export function drawLoot(ctx, kind, x, y, glint) {
   const rows = LOOTS[kind], left = Math.round(x) - (rows[0].length >> 1), top = Math.round(y) - 5;
   rows.forEach((row, j) => {

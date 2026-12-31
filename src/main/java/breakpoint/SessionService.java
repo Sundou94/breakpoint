@@ -20,8 +20,6 @@ final class SessionService {
     static final int CREDIT_MILLIS = 8_000;
     /** 금을 이만큼 들거나 이만큼 쓰러뜨리면 라운드가 끝난다. */
     static final int GOAL = Integer.getInteger("goal", 20);
-    /** 팀전에서는 팀 모두의 것을 더해서 센다. */
-    static final int TEAM_GOAL = Integer.getInteger("teamGoal", 30);
     static final int REST_MILLIS = 10_000;
     /** 라운드를 이만큼 먼저 이기면 최종 승리다. 그다음에는 승수를 비우고 새 판을 연다. */
     static final int WINS = Integer.getInteger("wins", 3);
@@ -31,6 +29,8 @@ final class SessionService {
     static final int COIN_MILLIS = 2_200;
     /** 워커 수. 처음에는 없고, 부를 때마다 다음 값으로 넘어간다. */
     static final int[] POOL = {0, 1, 3, 7};
+    /** 워커의 이름. 이름난 개발자들에게서 땄다. */
+    private static final String[] CREW = {"Ada", "Turing", "Dijkstra", "Knuth", "Ritchie", "Thompson", "Kernighan", "Gosling", "Liskov", "Lamport", "Guido", "Matz"};
 
     final String id;
     final String title;
@@ -38,6 +38,8 @@ final class SessionService {
     private final Random random = new Random();
     private final List<Member> members = new ArrayList<>();
     private final List<Coin> coins = new ArrayList<>();
+    /** 팀전이 아니면 null. */
+    private final Rollout rollout;
     private Document document;
     private PathResolver resolver;
     /** 팀마다 이번 라운드와 이번 판에 쓰러뜨린 수, 이번 판에서 이긴 라운드. 0번은 쓰지 않는다. */
@@ -59,6 +61,7 @@ final class SessionService {
         this.id = id;
         this.title = title;
         this.template = template;
+        rollout = template.teams ? new Rollout(random) : null;
         document = draw();
         resolver = new PathResolver(document, members);
     }
@@ -108,8 +111,9 @@ final class SessionService {
         connection.send(document.describe());
         connection.send(coinList());
         connection.send(roundNews(now));
+        if (rollout != null) connection.send(rollout.describe(now));
         log("info", member.name + " connected");
-        if (!member.playing && !member.isAbsent() && now >= member.restartAt) attach(member, now);
+        if (!member.playing && !member.isAbsent() && now >= member.restartAt && !barred(member, now)) attach(member, now);
         dirty = true;
     }
 
@@ -132,9 +136,26 @@ final class SessionService {
     /** 들고 있던 금을 두고 바로 빠진다. 다시 서면 처음부터다. */
     private void withdraw(Member member, long now) {
         if (member.playing) spill(member, now);
+        if (rollout != null) rollout.drop(member, document);
+        // 라운드 도중에 나가거나 팀을 바꾸면 그 라운드에는 다시 서지 못한다.
+        member.out |= late(now);
         member.playing = member.alive = member.resume = false;
         member.restartAt = now;
         dirty = true;
+    }
+
+    /** 팀전 라운드가 시작되고 한참 지나 도중에 설 수 없는 때인가. */
+    private boolean late(long now) {
+        return rollout != null && rollout.running && now - startedAt > Rollout.LATE_MILLIS;
+    }
+
+    /** 이번 라운드에 더 설 수 없는가. 쓰러졌거나 너무 늦게 왔으면 그렇고, 잠깐 숨겼던 것은 괜찮다. */
+    private boolean barred(Member p, long now) {
+        if (late(now) && !p.resume && !p.out) {
+            p.out = true;
+            dirty = true;
+        }
+        return p.out && rollout != null && rollout.running;
     }
 
     /** 사람이 적은 팀. 같으면 첫째 팀이다. */
@@ -165,6 +186,7 @@ final class SessionService {
             case "aim":    aim(member, rest); break;
             case "weapon": choose(member, number(rest, 0)); break;
             case "fire":   press(member, number(rest, 0) == 1, now); break;
+            case "use":    member.using = number(rest, 0) == 1; break;
             case "toss":   launch(member, Runner.COLLECTOR, now); break;
             case "item":   useItem(member, number(rest, -1), now); break;
             case "setup":  configure(member, rest, now); break;
@@ -209,7 +231,7 @@ final class SessionService {
 
     private static void idle(Member member) {
         member.dx = member.dy = 0;
-        member.trigger = false;
+        member.trigger = member.using = false;
         member.wantedUntil = 0;
     }
 
@@ -326,6 +348,7 @@ final class SessionService {
     /** 새 미로에서 기록을 비우고 모두 다시 시작한다. */
     private void begin(long now) {
         round = decided ? 1 : round + 1;
+        if (rollout != null) rollout.attackers = 3 - rollout.attackers;
         if (decided) {
             Arrays.fill(teamAll, 0);
             Arrays.fill(teamWins, 0);
@@ -345,10 +368,11 @@ final class SessionService {
         broadcast(document.describe());
         for (Member p : members) {
             p.kills = p.deaths = p.gold = 0;
-            p.resume = false;
+            p.resume = p.out = false;
             p.alive = p.playing = false;
             p.restartAt = now;
         }
+        if (rollout != null) rollout.begin(ready(), now);
         for (int i = 0; i < 8; i++) drop(Coin.Kind.GOLD, document.deposit(), 0);
         for (int i = 0; i < 9; i++) drop(Coin.Kind.values()[1 + i % 3], document.deposit(), 0);
         for (int i = 0; i < 2; i++) drop(Coin.Kind.RADAR, document.deposit(), 0);
@@ -359,11 +383,8 @@ final class SessionService {
 
     private void judge(long now) {
         if (nextRoundAt != 0) return;
-        if (template.teams) {
-            int first = Math.max(teamKills[1], teamGold(1)), second = Math.max(teamKills[2], teamGold(2));
-            if (Math.max(first, second) < TEAM_GOAL) return;
-            boolean lead = first != second ? first > second : teamKills[1] + teamGold(1) >= teamKills[2] + teamGold(2);
-            conclude(lead ? 1 : 2, null, now);
+        if (rollout != null) {
+            advance(now);
             return;
         }
         Member winner = null;
@@ -372,6 +393,40 @@ final class SessionService {
             if (winner == null || p.gold + p.kills > winner.gold + winner.kills) winner = p;
         }
         if (winner != null) conclude(0, winner, now);
+    }
+
+    /** 두 팀에 모두 사람이 있는가. */
+    private boolean ready() {
+        return present(1) && present(2);
+    }
+
+    private boolean present(int team) {
+        return members.stream().anyMatch(p -> p.team == team && !p.fresh && (!p.isAbsent() || p.playing || p.resume));
+    }
+
+    /** 상대가 없으면 자유롭게 다니며 기다리고, 두 팀이 모이면 새로 시작한다. */
+    private void advance(long now) {
+        if (rollout.running != ready()) {
+            // 막 들어온 사람까지 함께 시작하도록 기록만 비우고 다시 연다. 이긴 횟수와 라운드는 그대로다.
+            open(now);
+            return;
+        }
+        if (!rollout.running) return;
+        for (Member p : members) {
+            if (p.resume && p.isAbsent() && now - p.absentAt > Rollout.AWAY_MILLIS) {
+                p.resume = false;
+                p.out = true;
+                dirty = true;
+            }
+        }
+        int team = rollout.step(members, document, now);
+        if (team == 0) return;
+        if (rollout.reason.equals("shipped")) {
+            document.carve((int) rollout.x, (int) rollout.y, 48, now);
+            resolver.events.add(Json.of("boom").put("id", 0).put("by", 0).put("gold", 20).put("x", (int) rollout.x).put("y", (int) rollout.y).put("r", 48)
+                    .put("hits", new ArrayList<Json>()).put("held", new ArrayList<Integer>()));
+        }
+        conclude(team, null, now);
     }
 
     private int teamGold(int team) {
@@ -396,6 +451,7 @@ final class SessionService {
         int next = decided ? FINAL_MILLIS : REST_MILLIS;
         nextRoundAt = now + next;
         resolver.events.add(Json.of("finish").put("id", winner == null ? 0 : winner.id).put("name", winner == null ? "" : winner.name).put("team", team)
+                .put("reason", rollout == null ? "" : rollout.reason).put("attackers", rollout == null ? 0 : rollout.attackers)
                 .put("round", round).put("seconds", (int) ((now - startedAt) / 1000)).put("next", next).put("decided", decided).put("sides", sides()).put("board", board));
         dirty = true;
     }
@@ -410,7 +466,7 @@ final class SessionService {
     }
 
     private Json roundNews(long now) {
-        return Json.of("round").put("round", round).put("goal", template.teams ? TEAM_GOAL : GOAL).put("wins", WINS).put("age", (int) (now - startedAt)).put("next", (int) Math.max(0, nextRoundAt - now));
+        return Json.of("round").put("round", round).put("goal", GOAL).put("wins", WINS).put("age", (int) (now - startedAt)).put("next", (int) Math.max(0, nextRoundAt - now));
     }
 
     /** 사람이 많을수록 더 많이 놓인다. */
@@ -486,7 +542,7 @@ final class SessionService {
     private static boolean take(Member p, Coin.Kind kind) {
         switch (kind) {
             case GOLD:
-                if (p.gold >= (p.team == 0 ? GOAL : TEAM_GOAL)) return false;
+                if (p.gold >= GOAL) return false;
                 p.gold++;
                 return true;
             case ROUNDS:
@@ -513,6 +569,7 @@ final class SessionService {
         pool = 0;
         members.removeIf(p -> p.worker != null);
         for (Member p : members) p.playing = p.alive = false;
+        if (rollout != null && rollout.running) open(now);
         resolver.traces.clear();
         resolver.events.clear();
     }
@@ -523,14 +580,17 @@ final class SessionService {
         if (workers < wanted) {
             Member member = new Member(nextId++, "");
             member.worker = new Worker();
-            member.name = unique("worker-1", member);
+            member.name = unique(CREW[random.nextInt(CREW.length)], member);
             member.nextProfile = Profile.values()[random.nextInt(Profile.values().length)];
             member.fresh = false;
             member.team = template.teams ? smaller(member) : 0;
+            member.out = late(now());
             members.add(member);
             dirty = true;
         } else if (workers > wanted) {
-            members.remove(members.stream().filter(p -> p.worker != null).reduce((a, b) -> b).orElse(null));
+            Member last = members.stream().filter(p -> p.worker != null).reduce((a, b) -> b).orElse(null);
+            if (rollout != null) rollout.drop(last, document);
+            members.remove(last);
             dirty = true;
         }
     }
@@ -539,6 +599,7 @@ final class SessionService {
         if (p.isAbsent() && now - p.absentAt > DETACH_MILLIS) {
             p.alive = p.playing = false;
             p.resume = true;
+            if (rollout != null) rollout.drop(p, document);
             p.restartAt = now;
             dirty = true;
             return;
@@ -576,7 +637,7 @@ final class SessionService {
             p.playing = false;
             dirty = true;
         }
-        if (!p.isAbsent()) attach(p, now);
+        if (!p.isAbsent() && !barred(p, now)) attach(p, now);
     }
 
     /** 자리가 꽉 찼으면 다음 틱에 다시 해 본다. */
@@ -600,6 +661,10 @@ final class SessionService {
         p.playing = true;
         idle(p);
         spill(p, now);
+        if (rollout != null) {
+            rollout.drop(p, document);
+            p.out = rollout.running;
+        }
         p.deaths++;
         p.foe = null;
         p.restartAt = now + RESTART_MILLIS;
@@ -648,7 +713,7 @@ final class SessionService {
 
     /** 몇 군데 골라 보고 남과 알맞게 떨어진 곳을 쓴다. 너무 멀면 서로 찾아다니기만 하게 된다. */
     private double[] opening(Member member) {
-        if (member.team != 0) return document.base(member.team);
+        if (member.team != 0) return document.base(member.team == rollout.attackers ? 1 : 2);
         double[] best = document.opening();
         double bestGap = -Document.W;
         for (int i = 0; i < 12; i++) {
@@ -671,6 +736,8 @@ final class SessionService {
     private void flush(long now) {
         for (Json event : resolver.events) broadcast(event);
         resolver.events.clear();
+        Json progress = rollout == null ? null : rollout.news(members, now);
+        if (progress != null) broadcast(progress);
         List<Object> typed = document.restore(now, members), moved = new ArrayList<>();
         for (Member p : members) {
             if (p.touched && p.playing) moved.add(p.position());
@@ -707,11 +774,12 @@ final class SessionService {
     }
 
     private String unique(String wanted, Member self) {
+        if (self.worker != null) for (int i = 0; i < 40 && taken(wanted, self); i++) wanted = CREW[random.nextInt(CREW.length)];
         String base = wanted.trim().isEmpty() ? "guest" : wanted.trim();
         base = base.substring(0, Math.min(12, base.length()));
         String name = base;
         for (int n = 2; taken(name, self); n++) {
-            name = base.matches("worker-\\d+") ? "worker-" + n : base + "-" + n;
+            name = base + "-" + n;
         }
         return name;
     }

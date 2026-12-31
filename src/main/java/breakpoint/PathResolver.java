@@ -103,7 +103,7 @@ final class PathResolver {
                 trace.y = y;
                 continue;
             }
-            finish(trace, met, now);
+            finish(trace, met, x, y, now);
             return;
         }
     }
@@ -116,13 +116,16 @@ final class PathResolver {
         return null;
     }
 
-    private void finish(Trace trace, Member met, long now) {
+    /** x, y는 닿은 자리다. 벽이면 그 글자가 깎인다. */
+    private void finish(Trace trace, Member met, double x, double y, long now) {
         trace.done = true;
         List<Json> hits = new ArrayList<>();
+        List<Object> chips = new ArrayList<>();
         if (trace.runner == Runner.REBASE) rebase(trace, met, now);
         else if (met != null) hurt(met, trace, trace.gear.cost, hits, now);
+        else if (document.solid(x, y)) chips = document.chip(x, y, trace.gear.cost * worth(trace.gold), now);
         events.add(Json.of("end").put("id", trace.id).put("by", trace.origin.id).put("x", trace.x).put("y", trace.y)
-                .put("met", met != null).put("hits", hits).put("held", hold(trace, now)));
+                .put("met", met != null).put("chips", chips).put("hits", hits).put("held", hold(trace, now)));
     }
 
     /** 금이 하나 늘 때마다 4%씩 세진다. 스무 개면 1.8배다. */

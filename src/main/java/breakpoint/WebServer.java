@@ -40,7 +40,7 @@ final class WebServer {
     static final List<String> PROJECT = Arrays.asList(
             JAVA + "Coin.java", JAVA + "Document.java", JAVA + "Gear.java", JAVA + "Json.java",
             JAVA + "Main.java", JAVA + "Member.java", JAVA + "PathResolver.java",
-            JAVA + "Profile.java", JAVA + "Runner.java", JAVA + "SessionRegistry.java", JAVA + "SessionService.java", JAVA + "SourceIndex.java", JAVA + "Task.java",
+            JAVA + "Profile.java", JAVA + "Rollout.java", JAVA + "Runner.java", JAVA + "SessionRegistry.java", JAVA + "SessionService.java", JAVA + "SourceIndex.java", JAVA + "Task.java",
             JAVA + "Template.java", JAVA + "WebServer.java", JAVA + "Worker.java",
             WEB + "canvas/surface.js", WEB + "canvas/marks.js", WEB + "canvas/portraits.js", WEB + "canvas/document.js",
             WEB + "ide/code.js", WEB + "ide/dialogs.js", WEB + "ide/shell.js", WEB + "ide/ui.js", WEB + "ide/welcome.js",

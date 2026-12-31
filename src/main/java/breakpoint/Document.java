@@ -34,6 +34,10 @@ final class Document {
     /** 처음 모습. 지워진 칸은 이대로 다시 채운다. */
     private final char[][] origin = new char[ROWS][];
     private final long[][] editedAt = new long[ROWS][COLS];
+    /** 글자 하나가 이만큼 맞으면 떨어져 나간다. 소총은 네다섯 발, 라이플은 한 발이다. */
+    static final int TOUGH = 30;
+    /** 글자마다 지금까지 맞은 양. */
+    private final double[][] worn = new double[ROWS][COLS];
     private final Random random;
     private final List<String> recent = new ArrayList<>();
 
@@ -96,9 +100,44 @@ final class Document {
                 int dx = col * CELL_W + 2 - cx, dy = row * CELL_H + 6 - cy;
                 if (dx * dx + dy * dy > r * r || grid[row][col] == ' ') continue;
                 grid[row][col] = ' ';
+                worn[row][col] = 0;
                 editedAt[row][col] = now;
             }
         }
+    }
+
+    /** 총알이 닿은 글자를 깎는다. 남은 힘은 양옆 글자에 나눠 간다. 깎인 글자를 [줄, 칸, 정도]로 돌려주고, 3이면 떨어져 나간 것이다. */
+    List<Object> chip(double x, double y, double power, long now) {
+        List<Object> chipped = new ArrayList<>();
+        int row = (int) Math.floor(y / CELL_H), col = (int) Math.floor(x / CELL_W);
+        if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return chipped;
+        // 글자 사이의 막힌 한 칸에 닿았으면 가까운 쪽 글자다.
+        if (grid[row][col] == ' ') col += x - col * CELL_W < CELL_W / 2.0 ? -1 : 1;
+        double rest = power - (TOUGH - (col >= 0 && col < COLS ? worn[row][col] : 0));
+        wear(row, col, power, now, chipped);
+        if (rest > 3) for (int side = -1; side <= 1; side += 2) wear(row, col + side, rest / 2, now, chipped);
+        return chipped;
+    }
+
+    private void wear(int row, int col, double power, long now, List<Object> chipped) {
+        if (col < 0 || col >= COLS || grid[row][col] == ' ') return;
+        worn[row][col] += power;
+        editedAt[row][col] = now;
+        int level = level(worn[row][col]);
+        if (level == 3) {
+            grid[row][col] = ' ';
+            worn[row][col] = 0;
+        }
+        chipped.add(Arrays.<Object>asList(row, col, level));
+    }
+
+    private static int level(double worn) {
+        return worn >= TOUGH ? 3 : worn >= TOUGH / 2.0 ? 2 : worn > 0 ? 1 : 0;
+    }
+
+    /** 지워졌거나 깎인 글자인가. */
+    private boolean broken(int row, int col) {
+        return grid[row][col] != origin[row][col] || worn[row][col] > 0;
     }
 
     /** 지워진 지 한참 된 칸을 사람이 치듯 왼쪽부터 한 글자씩 다시 채운다. 채운 것은 [줄, 칸, 글자]로 돌려준다. */
@@ -106,15 +145,16 @@ final class Document {
         List<Object> typed = new ArrayList<>();
         int missing = 0;
         for (int row = 0; row < ROWS; row++) {
-            for (int col = 0; col < COLS; col++) if (grid[row][col] != origin[row][col]) missing++;
+            for (int col = 0; col < COLS; col++) if (broken(row, col)) missing++;
         }
         if (missing == 0) return typed;
         int hands = 1 + missing / 70;
         for (int row = ROWS - 1; row >= 0 && typed.size() < hands; row--) {
             int col = 0;
-            while (col < COLS && (grid[row][col] == origin[row][col] || now - editedAt[row][col] < QUIET_MILLIS || covered(row, col, members))) col++;
+            while (col < COLS && (!broken(row, col) || now - editedAt[row][col] < QUIET_MILLIS || worn[row][col] == 0 && covered(row, col, members))) col++;
             if (col == COLS) continue;
             grid[row][col] = origin[row][col];
+            worn[row][col] = 0;
             typed.add(Arrays.<Object>asList(row, col, String.valueOf(grid[row][col])));
         }
         return typed;
@@ -197,8 +237,10 @@ final class Document {
         List<String> now = new ArrayList<>(), first = new ArrayList<>();
         for (char[] row : grid) now.add(new String(row));
         for (char[] row : origin) first.add(new String(row));
+        List<Object> chips = new ArrayList<>();
+        for (int row = 0; row < ROWS; row++) for (int col = 0; col < COLS; col++) if (worn[row][col] > 0) chips.add(Arrays.<Object>asList(row, col, level(worn[row][col])));
         return Json.of("terrain").put("firstLine", firstLine).put("branch", template.branch).put("file", template.file)
-                .put("rows", first).put("now", now);
+                .put("rows", first).put("now", now).put("chips", chips).put("sites", template.teams ? Rollout.sites() : new ArrayList<Json>());
     }
 
     /** 고르는 화면에 쓸 작은 그림. 두 칸을 하나로 줄인다. */
@@ -222,7 +264,21 @@ final class Document {
         return spot;
     }
 
-    /** 팀이 서는 자리. 첫째 팀은 왼쪽 끝 방, 둘째 팀은 오른쪽 끝 방이다. */
+    /** 구역 안의 설 자리 하나. */
+    double[] within(Rollout.Site site) {
+        double[] spot = opening();
+        while (!site.holds(spot[0], spot[1])) spot = opening();
+        return spot;
+    }
+
+    /** 한 점에서 reach 안의 설 자리 하나. */
+    double[] near(double x, double y, double reach) {
+        double[] spot = opening();
+        while (Math.hypot(spot[0] - x, spot[1] - y) > reach) spot = opening();
+        return spot;
+    }
+
+    /** 팀이 서는 자리. 1이면 왼쪽 끝 방(공격), 2면 오른쪽 끝 방(수비)이다. */
     double[] base(int team) {
         while (true) {
             int row = 13 + random.nextInt(21), col = 2 + random.nextInt(19);

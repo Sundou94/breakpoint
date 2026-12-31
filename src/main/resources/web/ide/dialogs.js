@@ -161,8 +161,8 @@ export class Dialogs {
       drawPerson(ui.ctx, 0, 0, { chassis: i, weapon: role.gun, angle: on ? 270 + Math.sin(now / 900) * 40 : 270, walk: 0, moving: false, color: on ? '#eceef2' : '#a9b7c6' });
       ui.ctx.restore();
       ui.text(i + 1, cx + cw - 20, y + 18, C.faint, FONT.small);
-      ui.text(role.role, cx + 92, y + 40, C.text, FONT.title);
-      ui.text(role.name, cx + 92, y + 60, C.soft, FONT.small);
+      ui.text(role.name, cx + 92, y + 40, C.text, FONT.title);
+      ui.text(role.role, cx + 92, y + 60, C.soft, FONT.small);
       ui.text(role.note, cx + 16, y + 100, C.text, FONT.small, cw - 28);
       [...role.facts, ['체력 / 속도', `${role.hp} / ${role.speed}`]].forEach(([name, value], k) => {
         ui.text(name, cx + 16, y + 122 + k * 18, C.faint, FONT.small);

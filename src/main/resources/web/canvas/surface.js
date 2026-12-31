@@ -15,6 +15,7 @@ const CELL = CELL_W * SCALE;
 /** 레이더: 원이 퍼지는 횟수, 간격, 끝까지 퍼지는 시간과 거리, 찾은 자리가 남는 시간. */
 const SWEEP = { times: 3, every: 1700, lasts: 1500, reach: 760, stays: 1600 };
 const RADAR = 4;
+const PACKAGE = 5;
 const BLAST = 22;
 const FONT = '13px "JetBrains Mono", D2Coding, Consolas, "Malgun Gothic", Pretendard, monospace';
 const SMALL = '12px Inter, Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
@@ -23,6 +24,9 @@ const BOLD = '600 12px Inter, Pretendard, "Malgun Gothic", "Apple SD Gothic Neo"
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
+/** 이보다 적게 남으면 빨강이다. */
+export const LOW = 0.1;
+export const health = (part) => (part < LOW ? '#e5484d' : '#5fad65');
 const swing = (from, to) => ((((to - from) % 360) + 540) % 360) - 180;
 
 export class Field {
@@ -39,6 +43,8 @@ export class Field {
     this.sweeps = [];
     this.blips = [];
     this.glide = null;
+    /** 쓰러져 지켜볼 때 고른 우리 편. */
+    this.watched = 0;
     /** 새 자리에 선 다음에 붙일 말. */
     this.pending = new Map();
     this.clock = 0;
@@ -90,7 +96,19 @@ export class Field {
       const way = a + (e.met ? rand(-0.7, 0.7) : Math.PI + rand(-1.1, 1.1)), speed = rand(0.3, 1.3);
       this.puff({ x: e.x, y: e.y, vx: Math.cos(way) * speed, vy: Math.sin(way) * speed, life: rand(9, 18), drag: 0.86, color, size: i % 2 ? 1 : 2 });
     }
+    for (const chip of e.chips) this.splinter(this.world.chip(...chip), a);
     this.hurt(e.hits);
+  }
+
+  /** 총알에 맞은 글자에서 조각이 튄다. 다 깎였으면 글자가 통째로 떨어진다. */
+  splinter(g, a) {
+    for (let i = 0; i < (g.gone ? 9 : 4); i++) {
+      const way = a + Math.PI + rand(-1.2, 1.2), speed = rand(0.4, g.gone ? 1.9 : 1.4);
+      this.puff({ x: g.x + rand(-1.5, 1.5), y: g.y + rand(-3, 3), vx: Math.cos(way) * speed, vy: Math.sin(way) * speed, life: rand(16, 34), drag: 0.9, color: g.color, size: i % 3 ? 1.5 : 2.5 });
+    }
+    if (!g.gone || this.bits.length > 60) return;
+    const way = a + Math.PI + rand(-0.7, 0.7), speed = rand(0.5, 1.2);
+    this.bits.push({ ...g, vx: Math.cos(way) * speed, vy: Math.sin(way) * speed, age: 0 });
   }
 
   onBoom(e) {
@@ -234,10 +252,35 @@ export class Field {
     v.shown = clamp(v.shown + (this.sees(p, v) ? 0.2 : -0.06), 0, 1);
   }
 
+  /** 팀전에서 쓰러져 다음 라운드를 기다리는 동안인가. */
+  get watching() {
+    const me = this.game.mine;
+    return Boolean(me?.team && !this.views.has(me.id));
+  }
+
+  /** 화면이 따라가는 사람. 보통은 나이고, 지켜보는 동안에는 살아 있는 우리 편이다. */
+  get eye() {
+    const { game } = this;
+    if (!this.watching) return game.me;
+    const mates = this.mates();
+    return (mates.find((p) => p.id === this.watched) || mates[0])?.id ?? game.me;
+  }
+
+  mates() {
+    return this.game.players.filter((p) => p.alive && this.game.friendly(p) && this.views.has(p.id)).sort((a, b) => a.id - b.id);
+  }
+
+  turn(way) {
+    const mates = this.mates(), at = mates.findIndex((p) => p.id === this.eye);
+    if (mates.length) this.watched = mates[(at + way + mates.length) % mates.length].id;
+  }
+
   /** 벽 뒤에 있는 상대는 보이지 않는다. 몸의 양쪽 끝까지 살펴 모서리에서 깜빡이지 않게 한다. */
   sees(p, v) {
-    const { game, world } = this, me = game.mine, mine = this.views.get(game.me);
-    if (game.friendly(p) || !mine || !me.playing || me.profilingUntil > this.clock) return true;
+    const { game, world } = this, me = game.mine, mine = this.views.get(this.eye);
+    if (game.friendly(p) || (me?.playing && me.profilingUntil > this.clock)) return true;
+    // 팀전에서 지켜보는 동안에는 보고 있는 우리 편이 보는 만큼만 보인다.
+    if (!mine || !me) return !me?.team;
     const dx = v.x - mine.x, dy = v.y - mine.y, gap = Math.hypot(dx, dy) || 1;
     return [0, 3.5, -3.5].some((off) => world.isOpen(mine.x, mine.y, v.x - (dy / gap) * off, v.y + (dx / gap) * off));
   }
@@ -247,7 +290,7 @@ export class Field {
    * 걸음마다 화면이 따라가면 옆에서 보기에 눈에 띄고 코드처럼 보이지도 않는다.
    */
   scroll() {
-    const { view, cam } = this, mine = this.views.get(this.game.me);
+    const { view, cam } = this, mine = this.views.get(this.eye);
     if (!mine) return;
     const wide = view.w / SCALE, high = view.h / SCALE, sideX = Math.min(80, wide * 0.24), sideY = Math.min(5 * CELL_H, high * 0.24);
     if (!this.glide) {
@@ -318,6 +361,7 @@ export class Field {
       ctx.fillStyle = '#26282e';
       ctx.fillRect(area.x, toY(caret * CELL_H), area.w, LINE);
     }
+    this.regions(ctx, toX, toY);
     for (const f of this.flashes) this.mark(ctx, f, toX, toY);
     if (mine && me?.alive && !this.blinks(me)) {
       ctx.fillStyle = this.clock - (mine.hurtAt ?? -9999) < 220 ? '#5a3a3a' : '#343843';
@@ -329,8 +373,11 @@ export class Field {
     world.draw(ctx, toX(0), toY(0), CELL, LINE, from, to);
     this.radar(ctx, area, toX, toY);
     this.loot(ctx, toX, toY);
+    this.tags(ctx, area, toX, toY);
+    this.parcel(ctx, toX, toY);
     if (game.free) this.aim(ctx, toX, toY);
     this.people(ctx, toX, toY);
+    this.vitals(ctx, toX, toY);
     this.shells(ctx, toX, toY);
     this.scraps(ctx, toX, toY);
     this.authors(ctx, toX, toY);
@@ -368,6 +415,95 @@ export class Field {
       } else this.arrow(ctx, px, py, Math.atan2(y - py, x - px));
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** 설치 구역의 화면 자리. */
+  box(site, toX, toY) {
+    const { rollout } = this.game;
+    return { x: toX(site.left * CELL_W), y: toY(site.top * CELL_H), w: (site.right - site.left) * CELL, h: (site.bottom - site.top) * LINE, live: rollout?.state === 'LIVE' && rollout.site === site.name };
+  }
+
+  /** 설치 구역은 접을 수 있는 영역처럼 바탕이 조금 다르다. */
+  regions(ctx, toX, toY) {
+    for (const site of this.world.sites) {
+      const { x, y, w, h, live } = this.box(site, toX, toY);
+      ctx.fillStyle = live ? '#33291f' : '#242b33';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = live ? '#6b5433' : '#3a4654';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    }
+  }
+
+  /** 구역 이름표. 화면 밖이면 가장자리에 이름과 방향이 나온다. */
+  tags(ctx, area, toX, toY) {
+    const left = area.x + GUTTER, right = area.x + area.w - 20, low = area.y + area.h - 14;
+    ctx.textBaseline = 'middle';
+    ctx.font = BOLD;
+    for (const site of this.world.sites) {
+      const { x, y, w, h, live } = this.box(site, toX, toY);
+      if (x < right && x + w > left && y < low && y + h > area.y) {
+        ctx.fillStyle = live ? '#8a6a3a' : '#4a5a6c';
+        ctx.fillRect(Math.max(left, x), Math.max(area.y, y), 22, 18);
+        ctx.fillStyle = '#dfe1e5';
+        ctx.fillText(site.name, Math.max(left, x) + 7, Math.max(area.y, y) + 9.5);
+        continue;
+      }
+      const px = clamp(x + w / 2, left + 26, right - 26), py = clamp(y + h / 2, area.y + 56, low - 18), a = Math.atan2(y + h / 2 - py, x + w / 2 - px);
+      ctx.fillStyle = live ? '#c9a26d' : '#7f93a8';
+      ctx.fillText(site.name, px - 4, py);
+      this.arrow(ctx, px + Math.cos(a) * 15, py + Math.sin(a) * 15, a);
+    }
+  }
+
+  /** 꾸러미. 떨어진 것은 공격팀에게만 늘 보이고, 설치된 것은 모두에게 보인다. */
+  parcel(ctx, toX, toY) {
+    const { game, world } = this, { rollout } = game;
+    if (!rollout?.running || rollout.state === 'NONE') return;
+    if (rollout.state === 'HELD') {
+      const v = this.views.get(rollout.holder);
+      if (v && game.attacking) drawLoot(ctx, PACKAGE, toX(v.x) + 15, toY(v.y) - 9, false);
+      return;
+    }
+    const eye = this.views.get(this.eye), live = rollout.state === 'LIVE';
+    if (!live && !game.attacking && !(eye && world.isOpen(eye.x, eye.y, rollout.x, rollout.y))) return;
+    const x = toX(rollout.x), y = toY(rollout.y), left = rollout.endsAt - this.clock;
+    drawLoot(ctx, PACKAGE, x, y, false);
+    if (live) {
+      // 끝날 때가 가까울수록 빨리 깜빡인다.
+      if (left % (left < 10000 ? 300 : 900) > 130) return;
+      ctx.fillStyle = '#db5c5c';
+      ctx.fillRect(Math.round(x) - 1, Math.round(y), 3, 3);
+    } else {
+      ctx.strokeStyle = '#7f93a8';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(x) - 9.5, Math.round(y) - 9.5, 19, 19);
+    }
+  }
+
+  /** 보이는 사람마다 몸 바로 아래에 체력 막대가 붙는다. 10% 아래면 빨강이다. 내 것은 조금 더 크다. 설치나 해제 중이면 위에 진행 막대도 나온다. */
+  vitals(ctx, toX, toY) {
+    const { game } = this, { rollout } = game;
+    for (const p of game.players) {
+      const v = this.views.get(p.id), own = p.id === game.me;
+      if (!p.alive || !v || !(v.shown > 0)) continue;
+      const w = own ? 30 : 24, h = own ? 4 : 3, part = clamp(p.hp / p.maxHp, 0, 1), x = Math.round(toX(v.x) - w / 2), y = Math.round(toY(v.y)) + 14;
+      ctx.globalAlpha = v.shown;
+      ctx.fillStyle = '#16171a';
+      ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+      // 얼마 안 남으면 채운 길이가 거의 없으니 빈 자리까지 붉게 해서 눈에 띄게 한다.
+      ctx.fillStyle = part < LOW ? '#7a2f35' : '#43464c';
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = health(part);
+      ctx.fillRect(x, y, Math.max(3, Math.round(w * part)), h);
+      if (rollout?.busy === p.id) {
+        ctx.fillStyle = '#16171a';
+        ctx.fillRect(x - 1, y - 36, w + 2, 6);
+        ctx.fillStyle = '#548af7';
+        ctx.fillRect(x, y - 35, Math.round(w * clamp((this.clock - rollout.busyAt) / rollout.need, 0, 1)), 4);
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
   /** 화면 밖에 있는 쪽을 가리키는 작은 세모. */

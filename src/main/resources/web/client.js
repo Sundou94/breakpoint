@@ -57,8 +57,9 @@ export class Game {
     this.notice = '';
     this.players = [];
     this.me = 0;
-    /** 팀전이면 두 팀의 합계. */
+    /** 팀전이면 두 팀의 합계와, 설치 임무의 진행. */
     this.sides = [];
+    this.rollout = null;
     this.world = null;
     this.shells = new Map();
     this.coins = new Map();
@@ -166,7 +167,7 @@ export class Game {
   /** 방에 관한 것을 모두 비우고 고르는 화면으로 간다. */
   clear() {
     sessionStorage.removeItem('breakpoint.room');
-    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, sides: [], round: { round: 1, goal: 20, wins: 3, start: 0, nextAt: 0 } });
+    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, sides: [], rollout: null, round: { round: 1, goal: 20, wins: 3, start: 0, nextAt: 0 } });
     this.shells.clear();
     this.coins.clear();
     this.emit('leave');
@@ -218,6 +219,9 @@ export class Game {
         this.sync(message.members, now);
         this.sides = message.sides;
         break;
+      case 'rollout':
+        this.follow(message, now);
+        break;
       case 'rest':
         if (this.mine) Object.assign(this.mine, { readyAt: message.wait.map((ms) => now + ms), rounds: message.rounds });
         break;
@@ -261,6 +265,7 @@ export class Game {
         this.round = { round: message.round, goal: message.goal, wins: message.wins, start: now - message.age, nextAt: message.next ? now + message.next : 0 };
         this.shells.clear();
         if (!message.next) this.result = null;
+        this.emit('round', message);
         break;
       case 'finish':
         this.result = message;
@@ -295,6 +300,20 @@ export class Game {
       if (next.id === this.me && p.id) next = { ...next, angle: p.angle };
       return Object.assign(p, next, { readyAt: next.wait.map((ms) => now + ms), backAt: now + next.back, heldUntil: now + next.held, guardUntil: now + next.guard, rerunUntil: now + next.rerun, hasteUntil: now + next.haste, profilingUntil: now + next.profiling });
     });
+  }
+
+  /** 남은 시간은 여기서 센다. 달라진 것은 기록에도 한 줄 남긴다. */
+  follow(next, now) {
+    const was = this.rollout;
+    this.rollout = { ...next, endsAt: now + next.left, busyAt: now - next.done };
+    if (was?.state !== 'LIVE' && next.state === 'LIVE') this.log('warn', `package installed at ${next.site}`);
+    if (next.state === 'LOOSE' && was?.state === 'HELD') this.log('info', 'package dropped');
+    if (next.running && !was?.running) this.log('info', `:${TEAMS[next.attackers]} installs, :${TEAMS[3 - next.attackers]} reviews`);
+  }
+
+  /** 팀전에서 내가 공격팀인가. */
+  get attacking() {
+    return Boolean(this.rollout && this.mine?.team === this.rollout.attackers);
   }
 
   move(id, next) {

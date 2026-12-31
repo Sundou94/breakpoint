@@ -32,6 +32,8 @@ final class Worker {
             error = random.nextGaussian() * 6;
         }
         self.trigger = false;
+        // 하던 일을 마칠 때까지는 바로 앞에 온 상대만 상대한다.
+        if (sees && self.using && gap > 70) sees = false;
         if (sees) {
             if (seenAt == 0) seenAt = now;
             turn(self, Math.toDegrees(Math.atan2(other.y - self.y, other.x - self.x)) + error, 9);
@@ -43,6 +45,10 @@ final class Worker {
         }
         seenAt = 0;
         follow(self, other, coins, document, now);
+        if (self.using) {
+            self.dx = self.dy = 0;
+            return false;
+        }
         if (other == null || gap > 100 || now < throwAt || self.rounds[2] == 0) return false;
         throwAt = now + 5_000 + random.nextInt(5_000);
         self.angle = Math.toDegrees(Math.atan2(other.y - self.y, other.x - self.x)) + error;
@@ -66,8 +72,10 @@ final class Worker {
             }
             if (other != null) {
                 int at = Document.rowOf(other.y) * Document.COLS + Document.colOf(other.x);
-                if (here[at] >= 0 && here[at] < best) goal = at;
+                if (here[at] >= 0 && here[at] < best && self.errand == null) goal = at;
             }
+            // 할 일이 있으면 아주 가까이 놓인 것만 줍고 간다.
+            if (self.errand != null && (best > 24 || self.using)) goal = Document.rowOf(self.errand[1]) * Document.COLS + Document.colOf(self.errand[0]);
             steps = goal < 0 ? null : document.distances(goal / Document.COLS, goal % Document.COLS);
         }
         self.dx = self.dy = 0;
@@ -82,6 +90,8 @@ final class Worker {
             bestRow = r;
             bestCol = c;
         }
+        // 다 왔으면 그 자리에 선다.
+        if (self.errand != null && Math.hypot(self.errand[0] - self.x, self.errand[1] - self.y) < 3) return;
         double toX = bestCol * Document.CELL_W - self.x, toY = Document.middle(bestRow) - self.y;
         if (Math.abs(toX) > 1.2) self.dx = toX > 0 ? 1 : -1;
         if (Math.abs(toY) > 1.2 && (bestRow == row || self.dx == 0)) self.dy = toY > 0 ? 1 : -1;

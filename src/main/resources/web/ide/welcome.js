@@ -82,7 +82,7 @@ export class Welcome {
     ui.rect(18, 20, 32, 32, '#4e6a8f', 7);
     ui.text('B', 29, 36, '#dfe1e5', FONT.title);
     ui.text('breakpoint', 62, 29, C.text, FONT.bold);
-    ui.text('0.8', 62, 46, C.faint, FONT.small);
+    ui.text('0.9', 62, 46, C.faint, FONT.small);
     ui.rect(10, 74, w - 20, 30, C.select, 5);
     ui.text('Projects', 22, 89);
     if (ui.over(10, 106, w - 20, 30)) ui.rect(10, 106, w - 20, 30, '#323438', 5);

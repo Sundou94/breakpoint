@@ -14,7 +14,7 @@ const source = new SourceTree();
 const field = new Field(game);
 const input = new TextField(document.getElementById('line'));
 const held = new Set();
-let pressed = false, sentMove = '0 0', sentAim = '', sentAt = 0, down = null, away = false;
+let pressed = false, using = false, sentMove = '0 0', sentAim = '', sentAt = 0, down = null, away = false;
 
 const shell = new Shell(ui, game, field, source, input, { press, release });
 
@@ -23,6 +23,14 @@ function release() {
   held.clear();
   down = null;
   press(false);
+  use(false);
+}
+
+/** 팀전에서 설치하거나 해제하는 키. */
+function use(on) {
+  if (on === using || (on && !steering())) return;
+  using = on;
+  game.send(`use ${Number(on)}`);
 }
 
 /** 누르고 있는 동안 서버가 알아서 이어 쏜다. */
@@ -78,7 +86,10 @@ function control() {
     game.send(`move ${want}`);
   }
   if (ok) aim(false);
-  else if (pressed) press(false);
+  else {
+    if (pressed) press(false);
+    if (using) use(false);
+  }
 }
 
 addEventListener('keydown', (e) => {
@@ -116,10 +127,13 @@ addEventListener('keydown', (e) => {
     if (!e.repeat) press(true);
   } else if (e.code === 'KeyG') {
     if (!e.repeat) toss();
-  } else if (/^Digit[1-4]$/.test(e.code)) game.send(`weapon ${Number(e.code[5]) - 1}`);
+  } else if (e.code === 'KeyE') use(true);
+  else if (/^Digit[1-4]$/.test(e.code)) game.send(`weapon ${Number(e.code[5]) - 1}`);
   else if (/^Digit[56]$/.test(e.code)) game.send(`item ${Number(e.code[5]) - 5}`);
   else if (/^(Arrow|Key[WASD]$)/.test(e.code)) {
     e.preventDefault();
+    // 쓰러져 지켜보는 동안에는 좌우로 볼 사람을 바꾼다.
+    if (!e.repeat && field.watching && /^(ArrowLeft|ArrowRight|KeyA|KeyD)$/.test(e.code)) field.turn(/Left|KeyA/.test(e.code) ? -1 : 1);
     held.add(e.code);
   }
 });
@@ -127,6 +141,7 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => {
   held.delete(e.code);
   if (e.code === 'Space') press(false);
+  if (e.code === 'KeyE') use(false);
 });
 
 addEventListener('blur', () => release());
@@ -201,7 +216,7 @@ function frame() {
 // 다른 탭을 보면 그리기가 멈추므로 자리를 비운 것도 여기서 알린다.
 setInterval(() => { if (document.hidden) { release(); report(); } }, 400);
 // 끊겼다 돌아오면 서버는 자리에 있는 것으로 여긴다.
-game.on('welcome', (m) => { away = m.fresh; sentAim = ''; sentMove = '0 0'; pressed = false; });
+game.on('welcome', (m) => { away = m.fresh; sentAim = ''; sentMove = '0 0'; pressed = using = false; });
 // 새로 서면 누르고 있던 것을 다시 알린다.
 game.on('place', (e) => { if (e.id === game.me) { sentAim = ''; sentMove = ''; } });
 

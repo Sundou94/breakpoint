@@ -1,14 +1,14 @@
 package breakpoint;
 
-/** 시작하기 전에 고르는 직업 세 가지. 겉모습은 화면이, 성능은 여기서 정한다. */
+/** 시작하기 전에 고르는 직업 세 가지. 이름은 그레이스 호퍼, 리누스 토르발스, 존 카맥에게서 땄다. 겉모습은 화면이, 성능은 여기서 정한다. */
 enum Profile {
 
     /** 저격총을 들고 시작한다. 한 발이 아주 세지만 느리다. */
-    INSPECTOR(90, 2.4, Runner.POINTER, new Gear(90, 1_300, 16, 760, 10, 20, 5), 3, 3_000),
+    HOPPER(90, 2.4, Runner.POINTER, new Gear(90, 1_300, 16, 760, 10, 20, 5), 3, 3_000),
     /** 라이플을 들고 시작하고, 소총과 라이플을 모두 빨리 쏜다. */
-    COMPILER(100, 2.7, Runner.POINTER, new Gear(34, 280, 11, 720, 20, 40, 12), 5, 1_500),
+    LINUS(100, 2.7, Runner.POINTER, new Gear(34, 280, 11, 720, 20, 40, 12), 5, 1_500),
     /** 수류탄이 많고, 멀리 자주 던진다. */
-    COLLECTOR(120, 2.2, Runner.COLLECTOR, new Gear(85, 500, 0, 185, 6, 12, 4), 3, 4_000);
+    CARMACK(120, 2.2, Runner.COLLECTOR, new Gear(85, 500, 0, 185, 6, 12, 4), 3, 4_000);
 
     private static final Gear FAST = new Gear(7, 66, 5.5, 300, 80, 160, 50);
 
@@ -31,6 +31,6 @@ enum Profile {
 
     Gear gear(Runner runner) {
         if (runner == own) return gear;
-        return this == COMPILER && runner == Runner.STREAM ? FAST : runner.gear;
+        return this == LINUS && runner == Runner.STREAM ? FAST : runner.gear;
     }
 }

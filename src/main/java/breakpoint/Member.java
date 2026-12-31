@@ -30,6 +30,12 @@ final class Member {
     boolean firm;
     /** 아직 직업을 고르는 중인가. 고르고 나야 자리에 선다. */
     boolean fresh = true;
+    /** 팀전에서 이번 라운드에 이미 쓰러졌거나 늦게 온 사람. 다음 라운드에 선다. */
+    boolean out;
+    /** 올리거나 되돌리는 키를 누르고 있는가. */
+    boolean using;
+    /** 연습 상대가 가려는 곳. 없으면 null. */
+    double[] errand;
     /** 팀전에서 1이나 2. 개인전이면 0. */
     int team;
 
@@ -48,7 +54,7 @@ final class Member {
     int hp;
     boolean touched;
 
-    Profile profile = Profile.COMPILER;
+    Profile profile = Profile.LINUS;
     Profile nextProfile = profile;
     final List<Task> items = new ArrayList<>();
     List<Task> nextItems = Arrays.asList(Task.BREAKPOINT, Task.HOTSWAP);
@@ -96,7 +102,8 @@ final class Member {
         spent.clear();
         hp = profile.hp;
         shield = 0;
-        armed = trigger = false;
+        armed = trigger = using = false;
+        errand = null;
         wantedUntil = 0;
         settledUntil = suspendedUntil = immuneUntil = 0;
         rerunUntil = hasteUntil = profilingUntil = 0;
@@ -113,7 +120,7 @@ final class Member {
     }
 
     Json describe(long now) {
-        return new Json().put("id", id).put("name", name).put("team", team).put("bot", worker != null)
+        return new Json().put("id", id).put("name", name).put("team", team).put("out", out).put("bot", worker != null)
                 .put("x", x).put("y", y).put("angle", (int) Math.round(angle))
                 .put("chassis", profile.ordinal()).put("hp", hp).put("maxHp", profile.hp)
                 .put("playing", playing).put("alive", alive).put("away", isAbsent())
