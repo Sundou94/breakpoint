@@ -1,6 +1,7 @@
 import { gear, ITEMS, TEAMS, WEAPONS } from '../client.js';
 import { CHASSIS } from '../canvas/marks.js';
-import { health, LOW } from '../canvas/surface.js';
+import { FAULT } from '../canvas/document.js';
+import { health, LOW, SPREAD_MILLIS } from '../canvas/surface.js';
 import { Dialogs } from './dialogs.js';
 import { C, FONT } from './ui.js';
 import { Welcome } from './welcome.js';
@@ -53,12 +54,14 @@ export class Shell {
     this.history = [];
     /** 가운데에 띄워 둔 라운드 결과. 닫거나 다음 라운드가 시작되면 null. */
     this.report = null;
+    /** 터져서 끝났으면 오류가 다 번진 뒤에 띄울 결과. */
+    this.due = null;
     this.dialogs = new Dialogs(ui, game, input);
     this.welcome = new Welcome(ui, game, input, this.dialogs);
     game.on('terrain', (m) => this.settle(m.file));
     game.on('leave', () => {
       this.settle(HOME);
-      this.popup = this.report = null;
+      this.popup = this.report = this.due = null;
       this.dialogs.choosing = false;
       this.history = [];
       this.unread = 0;
@@ -68,11 +71,37 @@ export class Shell {
     });
     game.on('finish', (m) => {
       this.history = [...this.history.slice(-14), { title: `Build #${m.round} finished`, body: `${m.team ? `${TEAMS[m.team]} 팀` : m.name} ${m.decided ? '최종 승리' : '라운드 승리'}`, icon: 'check', color: C.green }];
-      this.report = m;
+      if (m.reason === 'shipped') this.fail(m);
+      else this.report = m;
     });
-    game.on('round', (m) => { if (!m.next) this.report = null; });
+    game.on('round', (m) => { if (!m.next) this.report = this.due = null; });
     game.on('welcome', (m) => { if (m.fresh && !this.dialogs.open) this.dialogs.choose(); if (this.hidden) this.dialogs.close(); });
     game.on('chat', () => { if (!this.tool) this.unread++; });
+  }
+
+  /** 끝내 터졌다. 빌드가 깨진 것처럼 기록에 오류를 남기고, 편집기에 오류가 번진 뒤에 결과를 띄운다. */
+  fail(m) {
+    const { game } = this, names = ['cannot find symbol: class Lot', 'cannot find symbol: variable stock'];
+    this.due = { m, at: performance.now() + SPREAD_MILLIS + 900 };
+    game.log('error', `package ${game.room?.title || 'breakpoint'} does not exist`);
+    names.forEach((text) => game.log('error', text));
+    game.log('error', `BUILD FAILED: package at ${game.rollout?.site || 'A'} was not rolled back`);
+  }
+
+  /** 오류가 난 채인가. 게임 화면을 숨겼으면 보이지 않는다. */
+  get broken() {
+    return this.inArena && this.field.world?.failed > 0;
+  }
+
+  /** 낱말 밑의 붉은 물결줄. */
+  wave(x, y, w) {
+    const { ctx } = this.ui;
+    ctx.strokeStyle = FAULT;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 1);
+    for (let k = 1; k * 2 <= w; k++) ctx.lineTo(x + k * 2, y + (k % 2 ? -1 : 1));
+    ctx.stroke();
   }
 
   /** Esc 하나로 게임에 관한 것을 모두 걷어 낸다. 편집기와 창 배치는 그대로라서 화면이 튀지 않는다. */
@@ -168,6 +197,10 @@ export class Shell {
     if (rightW && !treeW) this.keys(w - STRIPE - rightW, low, rightW);
     if (toolH) this.toolWindow(STRIPE, h - STATUS - toolH, w - STRIPE * 2, toolH, now);
     this.statusBar(w, h, now);
+    if (this.due && performance.now() >= this.due.at) {
+      this.report = this.due.m;
+      this.due = null;
+    }
     if (!this.hidden && this.report) this.results(editor, now);
     if (this.popup === 'config') this.configPopup(w);
     if (this.popup === 'project') this.projectPopup();
@@ -335,6 +368,7 @@ export class Shell {
         if (row.file) ui.badge(row.path, left, ry + 4);
         else ui.icon(row.icon || 'folder', left, ry + 4, row.color || C.soft);
         const used = ui.text(row.name, left + 22, ry + 12, C.text, row.depth ? FONT.ui : FONT.bold, x + w - left - 30);
+        if (this.broken && !row.file) this.wave(left + 22, ry + 20.5, used);
         if (row.note) ui.text(row.note, left + 30 + used, ry + 12, C.faint, FONT.ui, x + w - left - 40 - used);
         if (row.act && ry + ROW > y + 38) ui.hit(x + 6, Math.max(ry, y + 38), w - 12, ROW, { cursor: 'pointer', onClick: row.act, onWheel: (d) => this.scrollBy(key, d, rows.length * ROW - h + 50) });
       });
@@ -411,6 +445,7 @@ export class Shell {
         if (!picked && ui.over(x, area.y, width, TABS)) ui.rect(x, area.y, width, TABS, '#26282c');
         ui.badge(path, x + 14, area.y + 11);
         ui.text(name, x + 36, area.y + 19, picked ? C.text : C.soft);
+        if (this.broken && path === this.arena) this.wave(x + 36, area.y + 28.5, ui.measure(name));
         if (picked) ui.rect(x, area.y + TABS - 3, width, 3, C.accent);
         ui.hit(x, area.y, width, TABS, { cursor: 'pointer', onClick: () => { this.tab = path; } });
         if (path !== this.arena) ui.iconButton('close', x + width - 26, area.y + 9, 20, { onClick: () => this.closeFile(path) });
@@ -436,8 +471,8 @@ export class Shell {
 
   /** 팀전 안내. 편집기 위에 붙는 알림 띠처럼 보인다. 지금 할 일, 남은 시간, 살아 있는 사람 수를 보인다. */
   banner(body, now) {
-    const { ui, game } = this, { rollout } = game, me = game.mine, live = rollout.state === 'LIVE', mid = body.y + BANNER / 2, right = body.x + body.w - 16;
-    ui.rect(body.x, body.y, body.w, BANNER, live ? '#3d3223' : '#25324d');
+    const { ui, game } = this, { rollout } = game, me = game.mine, live = rollout.state === 'LIVE', lost = game.result?.reason === 'shipped', mid = body.y + BANNER / 2, right = body.x + body.w - 16;
+    ui.rect(body.x, body.y, body.w, BANNER, lost ? '#472b2f' : live ? '#3d3223' : '#25324d');
     if (!me) return;
     let x = body.x + 16;
     if (!rollout.running) {
@@ -451,7 +486,7 @@ export class Shell {
     if (!game.result) ui.text(timer, end, mid, live ? '#f0a45c' : C.text, FONT.title);
     end -= ui.measure(count, FONT.bold) + 22;
     ui.text(count, end, mid, C.text, FONT.bold);
-    ui.icon(live ? 'warn' : 'branch', x, mid - 8, live ? C.yellow : C.blue);
+    ui.icon(live ? 'warn' : 'branch', x, mid - 8, lost ? FAULT : live ? C.yellow : C.blue);
     x += 24;
     x += ui.text(game.attacking ? '공격' : '수비', x, mid, C.text, FONT.bold) + 12;
     ui.text(this.orders(rollout, me), x, mid, C.text, FONT.ui, end - x - 16);
@@ -460,6 +495,7 @@ export class Shell {
   /** 지금 내가 할 일 한 줄. */
   orders(rollout, me) {
     const { game, field } = this, attack = game.attacking;
+    if (game.result?.reason === 'shipped') return `${rollout.site} 구역에서 터짐. Cannot resolve package '${game.room?.title}'`;
     if (game.result) return '라운드 끝';
     if (!me.alive) {
       const seen = field.watching && game.find(field.eye);
@@ -497,6 +533,7 @@ export class Shell {
     const { ui, game } = this, me = game.mine;
     if (!me) return;
     const cells = [['warn', `${me.gold}`, '#d6ae58'], ['check', `K ${me.kills}`, C.green], ['close', `D ${me.deaths}`, C.red], ['branch', `W ${game.sides[me.team - 1]?.wins ?? me.wins}/${game.round.wins}`, C.soft]];
+    if (this.broken) cells.unshift(['warn', `${this.field.world.failed}`, FAULT]);
     const y = body.y + 17, size = ([, text]) => ui.measure(text, FONT.bold) + 34, wide = cells.reduce((sum, cell) => sum + size(cell), 0);
     const part = Math.max(0, me.hp) / me.maxHp, blood = me.alive ? health(part) : C.faint, bar = 96, hp = Math.max(0, me.hp);
     let x = body.x + body.w - 18 - wide - bar - 66;
@@ -602,6 +639,8 @@ export class Shell {
     if (world.h * 2 > body.h) ui.rect(x, body.y + 34 + field.cam.y * k, 7, (body.h / 2) * k, 'rgba(255,255,255,.08)', 4);
     const left = body.x + 66, wide = body.w - 90, j = wide / world.w, low = body.y + body.h - 9;
     if (field.view.w / 2 < world.w) ui.rect(left + field.cam.x * j, low, (field.view.w / 2) * j, 6, 'rgba(255,255,255,.08)', 3);
+    // 오류가 난 줄은 붉은 금으로 남는다.
+    for (const f of world.faults.slice(0, world.failed)) ui.rect(x, body.y + 34 + (f.row + 0.5) * 11 * k, 7, 2, FAULT);
     for (const p of game.players) {
       const own = p.id === game.me, friend = game.friendly(p), blip = !friend && field.blips.find((b) => b.id === p.id), seen = field.views.get(p.id)?.shown > 0.3;
       if (!p.alive || (!friend && !seen && !blip)) continue;
@@ -823,12 +862,13 @@ export class Shell {
       const left = Math.max(0, rollout.endsAt - performance.now()), live = rollout.state === 'LIVE';
       [label, part] = [`${live ? `Installing at ${rollout.site}` : `Build #${game.round.round}`}: ${clock(left)}`, 1 - left / (live ? rollout.fuse : rollout.length)];
     } else if (rollout) [label, part] = ['Waiting for reviewers…', 0];
-    if (game.result) [label, part] = [`Build #${game.round.round} finished`, 1];
+    const lost = game.result?.reason === 'shipped';
+    if (game.result) [label, part] = [`Build #${game.round.round} ${lost ? 'failed' : 'finished'}`, 1];
     else if (!me.alive && back > 0 && !me.out) [label, part] = ['Restarting…', 1 - back / 3000];
     else if (me.alive && reload > 0 && rest >= 1000) [label, part] = ['Indexing…', 1 - reload / Math.max(reload, rest)];
     ui.text(label, x - ui.measure(label, FONT.small) - 10, mid, C.soft, FONT.small);
     ui.rect(x, mid - 2, w, 4, '#4e5157', 2);
-    if (part > 0) ui.rect(x, mid - 2, Math.max(2, w * Math.min(1, part)), 4, C.accent, 2);
+    if (part > 0) ui.rect(x, mid - 2, Math.max(2, w * Math.min(1, part)), 4, lost ? FAULT : C.accent, 2);
   }
 
   notifications(x, y, w, h) {

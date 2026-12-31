@@ -15,6 +15,8 @@ const CELL = CELL_W * SCALE;
 /** 레이더: 원이 퍼지는 횟수, 간격, 끝까지 퍼지는 시간과 거리, 찾은 자리가 남는 시간. */
 const SWEEP = { times: 3, every: 1700, lasts: 1500, reach: 760, stays: 1600 };
 const RADAR = 4;
+/** 터진 자리에서 맵 끝까지 오류가 번지는 시간. */
+export const SPREAD_MILLIS = 1900;
 const PACKAGE = 5;
 const BLAST = 22;
 const FONT = '13px "JetBrains Mono", D2Coding, Consolas, "Malgun Gothic", Pretendard, monospace';
@@ -43,6 +45,8 @@ export class Field {
     this.sweeps = [];
     this.blips = [];
     this.glide = null;
+    /** 코드에 오류가 번지기 시작한 때. */
+    this.brokeAt = 0;
     /** 쓰러져 지켜볼 때 고른 우리 편. */
     this.watched = 0;
     /** 새 자리에 선 다음에 붙일 말. */
@@ -55,6 +59,11 @@ export class Field {
     game.on('fire', (shot) => this.onFire(shot));
     game.on('end', (e) => this.onEnd(e));
     game.on('boom', (e) => this.onBoom(e));
+    game.on('finish', (e) => {
+      if (e.reason !== 'shipped' || !this.world || !game.rollout) return;
+      this.world.breakAt(game.rollout.x, game.rollout.y);
+      this.brokeAt = performance.now();
+    });
     game.on('take', (e) => this.onTake(e));
     game.on('kill', (e) => { if (e.by) this.jot(e.by, '킬 +1'); });
     game.on('place', (e) => this.place(e));
@@ -370,7 +379,9 @@ export class Field {
       ctx.fill();
     }
     ctx.font = FONT;
+    if (world.faults.length) world.fail((performance.now() - this.brokeAt) / SPREAD_MILLIS);
     world.draw(ctx, toX(0), toY(0), CELL, LINE, from, to);
+    if (world.failed) world.waves(ctx, toX(0), toY(0), CELL, LINE, from, to);
     this.radar(ctx, area, toX, toY);
     this.loot(ctx, toX, toY);
     this.tags(ctx, area, toX, toY);

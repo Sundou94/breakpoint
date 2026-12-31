@@ -3,6 +3,8 @@ import { toLines, tokenize } from '../ide/code.js';
 /** 소스 파일처럼 생긴 미로. 글자가 벽이다. 글자의 자리와 지워지는 식은 서버의 Document와 같다. */
 
 export const CELL_W = 4, CELL_H = 11;
+/** 편집기가 찾지 못한 이름에 쓰는 빨강. */
+export const FAULT = '#f75464';
 
 export class World {
   constructor(message) {
@@ -20,6 +22,9 @@ export class World {
       for (const [text, color] of toLines(tokenize(message.file, row.join('')))[0]) for (let i = 0; i < text.length; i++) colors.push(color);
       return colors;
     });
+    /** 팀전에서 끝내 터졌을 때 오류가 난 낱말들과, 지금까지 나타난 수. */
+    this.faults = [];
+    this.failed = 0;
     this.origin = this.rows.map((row) => row.join('').trimEnd());
     this.rows = message.now.map((row) => [...row]);
     /** 처음과 달라진 줄. 버전 관리의 변경 표시로 보인다. */
@@ -97,6 +102,50 @@ export class World {
     ctx.clip();
     ctx.fillText(ch, x, mid);
     ctx.restore();
+  }
+
+  /** 한 점에서 가까운 낱말부터 군데군데 오류가 난다. 낱말마다 언제(0부터 1) 나타날지 정해 둔다. */
+  breakAt(x, y) {
+    const words = [], far = Math.hypot(this.w, this.h) * 0.75;
+    this.rows.forEach((row, j) => {
+      for (let i = 0; i < row.length; i++) {
+        if (!/\w/.test(row[i])) continue;
+        const from = i;
+        while (i < row.length && /\w/.test(row[i])) i++;
+        const gap = Math.hypot((from + i) * 2 - x, j * CELL_H + 6 - y);
+        // 터진 자리 둘레는 빽빽하게, 멀리는 셋에 하나쯤. 자리로 정하니 모두에게 같은 낱말이다.
+        if (i - from < 2 || (from * 31 + j * 17) % 10 >= (gap < 110 ? 7 : 4)) continue;
+        words.push({ row: j, from, to: i, due: Math.min(1, gap / far) });
+      }
+    });
+    this.faults = words.sort((a, b) => a.due - b.due);
+  }
+
+  /** 때가 된 낱말의 글자를 빨갛게 바꾼다. 자리는 그대로다. 지금까지 난 오류의 수를 준다. */
+  fail(part) {
+    while (this.failed < this.faults.length && this.faults[this.failed].due <= part) {
+      const { row, from, to } = this.faults[this.failed++];
+      for (let i = from; i < to; i++) this.colors[row][i] = FAULT;
+    }
+    return this.failed;
+  }
+
+  /** 오류가 난 낱말 밑의 붉은 물결줄. */
+  waves(ctx, toX, toY, cell, line, from, to) {
+    ctx.strokeStyle = FAULT;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const f of this.faults.slice(0, this.failed)) {
+      if (f.row < from || f.row > to) continue;
+      const y = toY + (f.row + 1) * line - 3.5;
+      for (let i = f.from; i < f.to; i++) {
+        if (this.rows[f.row][i] === ' ') continue;
+        const x = toX + i * cell;
+        ctx.moveTo(x, y + 1);
+        for (let k = 1; k <= cell / 2; k++) ctx.lineTo(x + k * 2, y + (k % 2 ? -1 : 1));
+      }
+    }
+    ctx.stroke();
   }
 
   /** 그 줄에서 글자가 끝나는 칸. */
