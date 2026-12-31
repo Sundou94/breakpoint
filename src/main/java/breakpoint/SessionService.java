@@ -286,12 +286,12 @@ final class SessionService {
         dirty = true;
     }
 
-    /** "구성,작업,작업". 모르는 값은 가까운 값으로 고친다. */
-    private static void equip(Member member, String setup) {
+    /** "구성,작업,작업". 모르는 값은 가까운 값으로 고친다. 팀전에서는 아이템을 들지 않는다. */
+    private void equip(Member member, String setup) {
         String[] part = setup.split(",");
         member.nextProfile = Profile.values()[clamp(number(part[0], 0), 0, Profile.values().length - 1)];
         List<Task> items = new ArrayList<>();
-        for (int i = 1; i < part.length && items.size() < Task.SLOTS; i++) {
+        for (int i = 1; i < part.length && items.size() < Task.SLOTS && !template.teams; i++) {
             Task item = Task.values()[clamp(number(part[i], 0), 0, Task.values().length - 1)];
             if (!items.contains(item)) items.add(item);
         }
@@ -373,9 +373,10 @@ final class SessionService {
             p.restartAt = now;
         }
         if (rollout != null) rollout.begin(ready(), now);
-        for (int i = 0; i < 8; i++) drop(Coin.Kind.GOLD, document.deposit(), 0);
-        for (int i = 0; i < 9; i++) drop(Coin.Kind.values()[1 + i % 3], document.deposit(), 0);
-        for (int i = 0; i < 2; i++) drop(Coin.Kind.RADAR, document.deposit(), 0);
+        // 팀전에는 줍는 것이 없다.
+        for (int i = 0; i < 8 && !template.teams; i++) drop(Coin.Kind.GOLD, document.deposit(), 0);
+        for (int i = 0; i < 9 && !template.teams; i++) drop(Coin.Kind.values()[1 + i % 3], document.deposit(), 0);
+        for (int i = 0; i < 2 && !template.teams; i++) drop(Coin.Kind.RADAR, document.deposit(), 0);
         broadcast(roundNews(now));
         broadcast(coinList());
         dirty = true;
@@ -475,7 +476,7 @@ final class SessionService {
     }
 
     private void sprinkle(long now) {
-        if (now < coinAt) return;
+        if (template.teams || now < coinAt) return;
         coinAt = now + COIN_MILLIS;
         List<Json> fresh = new ArrayList<>();
         long gold = coins.stream().filter(coin -> coin.kind == Coin.Kind.GOLD).count();

@@ -25,8 +25,8 @@ final class Document {
     private static final int QUIET_MILLIS = 7_000;
     /** 벽이던 자리에 사람이 있으면 이 둘레는 채우지 않는다. 길까지 나갈 틈이 남는다. */
     private static final int ASIDE = 46;
-    /** 팀전 지도에서 진영이 차지하는 너비. */
-    private static final int HOME = 32;
+    /** 벽의 남는 자리를 메우는 낱말. 길이가 하나씩 는다. */
+    private static final String[] FILLER = {"\\", "id", "qty", "lots", "stock", "part()"};
 
     final Template template;
     final int firstLine;
@@ -257,8 +257,6 @@ final class Document {
     /** 금이 놓일 자리. 겹겹이 둘러싼 지도에서는 절반쯤이 한가운데에 놓인다. */
     double[] deposit() {
         double[] spot = opening();
-        // 팀전에서는 진영 안에 놓지 않는다. 나와서 다퉈야 한다.
-        if (template.teams) while (spot[0] < HOME * CELL_W || spot[0] > W - HOME * CELL_W) spot = opening();
         if (template != Template.CALLBACK || random.nextBoolean()) return spot;
         while (Math.abs(spot[0] - W / 2.0) > 90 || Math.abs(spot[1] - H / 2.0) > 40) spot = opening();
         return spot;
@@ -281,7 +279,7 @@ final class Document {
     /** 팀이 서는 자리. 1이면 왼쪽 끝 방(공격), 2면 오른쪽 끝 방(수비)이다. */
     double[] base(int team) {
         while (true) {
-            int row = 13 + random.nextInt(21), col = 2 + random.nextInt(19);
+            int row = 18 + random.nextInt(12), col = 2 + random.nextInt(18);
             if (team == 2) col = COLS - col;
             if (standable(row, col)) return new double[] {col * CELL_W, middle(row)};
         }
@@ -290,36 +288,77 @@ final class Document {
     // ---------------------------------------------------------------- 글자로 미로 짓기
 
     /**
-     * 팀전용 창고. 늘 같은 짜임이고 왼쪽과 오른쪽이 같아서 어느 편도 유리하지 않다.
-     *   위: 끝까지 트인 긴 길. 가운데: 상자가 쌓인 넓은 창고. 아래: 벽으로 나뉜 좁은 방들.
-     * 진영마다 나가는 길이 셋이고, 세 길은 창고 벽의 문으로 이어진다.
+     * 팀전용 건물 안. 늘 같은 짜임이다.
+     *   왼쪽 절반은 공격, 오른쪽 절반은 수비 쪽이고 두꺼운 가운데 벽에 통로가 셋뿐이다.
+     *   위 통로는 A 방으로, 아래 통로는 B 방으로, 가운데 통로는 두 방 사이의 복도로 나온다.
+     *   그래서 A와 B는 저마다 앞 통로와 복도 쪽 문, 두 곳만 지키면 된다.
      */
     private void layWarehouse() {
-        // [첫 줄, 줄 수, 첫 칸, 끝 칸]. 오른쪽 절반은 뒤집어 놓는다.
+        // [첫 줄, 줄 수, 첫 칸, 끝 칸]
         int[][] walls = {
-                {12, 9, 23, 31}, {25, 9, 23, 31},
-                {9, 2, 23, 52}, {9, 2, 64, 80},
-                {35, 2, 23, 38}, {35, 2, 50, 78},
-                {16, 2, 7, 17}, {29, 2, 7, 17},
-                {2, 3, 38, 48}, {5, 2, 60, 72},
-                {13, 3, 40, 51}, {13, 3, 62, 73}, {19, 3, 44, 55}, {18, 2, 66, 76}, {26, 3, 38, 49}, {30, 3, 54, 65}, {25, 2, 60, 70}, {30, 3, 72, 81},
-                {37, 3, 33, 38}, {41, 2, 23, 48}, {41, 2, 56, 72}, {43, 3, 40, 46}, {37, 3, 60, 66}, {44, 2, 64, 70},
+                // 건물 둘레와, 위아래를 셋으로 나누는 벽
+                {0, 1, 0, COLS}, {ROWS - 1, 1, 0, COLS}, {15, 2, 0, COLS}, {31, 2, 0, COLS},
+                // 가운데 벽은 수류탄 하나로는 뚫리지 않을 만큼 두껍다.
+                {1, 46, 78, 93},
+                // 공격 쪽 방
+                {1, 14, 32, 40}, {17, 14, 22, 30}, {33, 14, 38, 46},
+                // 수비 쪽 방
+                {1, 14, 148, 156}, {17, 14, 146, 154}, {33, 14, 140, 148},
+                // 복도를 두 칸으로 나누는 반쪽 벽
+                {17, 7, 57, 65}, {17, 7, 116, 124},
         };
-        for (int[] wall : walls) {
-            for (int row = wall[0]; row < wall[0] + wall[1]; row++) {
-                write(row, wall[2], wall[3]);
-                write(row, COLS - wall[3], COLS - wall[2]);
-            }
-        }
-        for (int row = 21; row < 27; row++) {
-            if (row == 23) Arrays.fill(grid[row], 80, 96, '=');
-            else write(row, 80, 96);
-        }
-        for (int row = 2; row < 5; row++) write(row, 82, 94);
-        for (int row = 41; row < 44; row++) write(row, 82, 94);
-        put(0, "<<<<<<< HEAD");
-        put(ROWS - 1, ">>>>>>> feature/warehouse");
+        int[][] doors = {
+                // 양쪽을 잇는 통로 셋
+                {4, 3, 78, 93}, {26, 3, 78, 93}, {41, 3, 78, 93},
+                {10, 2, 32, 40}, {19, 2, 22, 30}, {36, 2, 38, 46},
+                {15, 2, 15, 21}, {15, 2, 66, 72}, {31, 2, 2, 8}, {31, 2, 50, 56},
+                {10, 2, 148, 156}, {19, 2, 146, 154}, {43, 2, 140, 148},
+                {15, 2, 108, 114}, {15, 2, 155, 161}, {31, 2, 126, 132}, {31, 2, 168, 174},
+        };
+        // 몸을 숨길 상자. 통로 입구 앞의 것은 끝에서 끝까지 한눈에 보이지 않게 막는다.
+        int[][] crates = {
+                {5, 3, 12, 22}, {4, 3, 53, 61}, {10, 2, 62, 70}, {22, 3, 38, 48}, {26, 3, 64, 71}, {39, 3, 14, 24}, {38, 3, 58, 66},
+                {3, 5, 99, 106}, {5, 3, 140, 146}, {13, 2, 122, 132}, {25, 5, 99, 106}, {26, 3, 130, 138}, {40, 5, 99, 106}, {44, 2, 118, 128},
+        };
+        for (int[] wall : walls) for (int row = wall[0]; row < wall[0] + wall[1]; row++) brick(row, wall[2], wall[3]);
+        for (int[] door : doors) for (int row = door[0]; row < door[0] + door[1]; row++) Arrays.fill(grid[row], door[2], door[3], ' ');
+        // 문을 내면서 잘린 줄은 문 앞까지만 새로 쓴다.
+        for (int[] door : doors) for (int row = door[0]; row < door[0] + door[1]; row++) trim(row, door[2], door[3]);
+        for (int[] crate : crates) for (int row = crate[0]; row < crate[0] + crate[1]; row++) brick(row, crate[2], crate[3]);
+        put(0, "<<<<<<< HEAD ");
+        put(ROWS - 1, ">>>>>>> feature/warehouse ");
         mend();
+    }
+
+    /** 문 양옆의 벽을 문에 딱 맞게 다시 쓴다. 옆으로 긴 벽에만 해당한다. */
+    private void trim(int row, int from, int to) {
+        int left = from, right = to;
+        while (left > 0 && (grid[row][left - 1] != ' ' || left > 1 && grid[row][left - 2] != ' ')) left--;
+        while (right < COLS && (grid[row][right] != ' ' || right + 1 < COLS && grid[row][right + 1] != ' ')) right++;
+        for (int[] side : new int[][] {{left, from}, {to, right}}) {
+            if (side[1] - side[0] < 6) continue;
+            Arrays.fill(grid[row], side[0], side[1], ' ');
+            brick(row, side[0], side[1]);
+        }
+    }
+
+    /** 빈틈없는 벽 한 줄. 남는 자리는 짧은 낱말로 메운다. */
+    private void brick(int row, int from, int to) {
+        write(row, from, to);
+        int blank = 0;
+        for (int col = from; col <= to; col++) {
+            if (col < to && grid[row][col] == ' ') {
+                blank++;
+                continue;
+            }
+            // 앞 낱말과 한 칸 띄운 나머지를 채운다. 한 칸 틈은 막힌 것으로 친다.
+            for (int at = col - blank + 1; blank >= 2 && at < col; ) {
+                String word = FILLER[Math.min(col - at, FILLER.length) - 1];
+                for (int k = 0; k < word.length(); k++) grid[row][at + k] = word.charAt(k);
+                at += word.length() + 1;
+            }
+            blank = 0;
+        }
     }
 
     private void put(int row, String text) {

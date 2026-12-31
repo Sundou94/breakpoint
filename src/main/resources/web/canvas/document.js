@@ -3,6 +3,8 @@ import { toLines, tokenize } from '../ide/code.js';
 /** 소스 파일처럼 생긴 미로. 글자가 벽이다. 글자의 자리와 지워지는 식은 서버의 Document와 같다. */
 
 export const CELL_W = 4, CELL_H = 11;
+/** 보이는 범위를 재려고 둘레로 뻗는 선의 수. */
+const RAYS = 540;
 /** 편집기가 찾지 못한 이름에 쓰는 빨강. */
 export const FAULT = '#f75464';
 
@@ -29,6 +31,8 @@ export class World {
     this.rows = message.now.map((row) => [...row]);
     /** 처음과 달라진 줄. 버전 관리의 변경 표시로 보인다. */
     this.changed = new Set();
+    /** 글자가 지워지거나 채워질 때마다 는다. */
+    this.version = 0;
     this.rows.forEach((row, j) => this.compare(j));
     /** 총알에 깎인 글자. "줄,칸"마다 1이나 2. */
     this.chips = new Map(message.chips.map(([row, col, level]) => [`${row},${col}`, level]));
@@ -60,7 +64,53 @@ export class World {
     return Math.min(gone, most);
   }
 
+  /** 벽을 만날 때까지의 거리. 칸의 경계만 짚어 가서 정확하고 빠르다. */
+  cast(x, y, a) {
+    const dx = Math.cos(a), dy = Math.sin(a), wayX = Math.sign(dx), wayY = Math.sign(dy);
+    let col = Math.floor(x / CELL_W), row = Math.floor(y / CELL_H), gone = 0;
+    let nextX = wayX ? ((col + (wayX > 0)) * CELL_W - x) / dx : Infinity, nextY = wayY ? ((row + (wayY > 0)) * CELL_H - y) / dy : Infinity;
+    for (let i = 0; i < 400; i++) {
+      if (nextX < nextY) {
+        gone = nextX;
+        nextX += CELL_W / Math.abs(dx);
+        col += wayX;
+      } else {
+        gone = nextY;
+        nextY += CELL_H / Math.abs(dy);
+        row += wayY;
+      }
+      if (this.isSolid((col + 0.5) * CELL_W, (row + 0.5) * CELL_H)) break;
+    }
+    return gone;
+  }
+
+  /** 한 자리에서 보이는 범위의 둘레. 거리가 갑자기 달라지는 모서리는 더 잘게 짚는다. */
+  outlook(x, y) {
+    const points = [], at = (a) => ({ a, d: this.cast(x, y, a) });
+    const add = (p, edge) => points.push({ x: x + Math.cos(p.a) * p.d, y: y + Math.sin(p.a) * p.d, edge });
+    let last = at(0);
+    add(last, false);
+    for (let i = 1; i <= RAYS; i++) {
+      const next = at((i / RAYS) * Math.PI * 2);
+      if (Math.abs(next.d - last.d) > 5) {
+        let from = last, to = next;
+        for (let k = 0; k < 7; k++) {
+          const mid = at((from.a + to.a) / 2);
+          if (Math.abs(mid.d - from.d) < Math.abs(mid.d - to.d)) from = mid;
+          else to = mid;
+        }
+        add(from, false);
+        // 가까운 모서리와 먼 벽을 잇는 선이다.
+        add(to, Math.abs(to.d - from.d) > 9);
+      }
+      add(next, false);
+      last = next;
+    }
+    return points;
+  }
+
   compare(j) {
+    this.version++;
     if (this.rows[j].join('').trimEnd() === this.origin[j]) this.changed.delete(j);
     else this.changed.add(j);
   }

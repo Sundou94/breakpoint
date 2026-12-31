@@ -29,8 +29,8 @@ const KEYS = [
 ];
 /** 숨긴 동안 같은 자리에 보이는 것. */
 const MEMBERS = ['start()', 'submit(Runnable)', 'join(Connection, String, …)', 'leave(Connection)', 'command(Member, String, …)', 'configure(Member, String, …)', 'tick(long)', 'attach(Member, long)', 'flush(long)'];
-/** 팀전에서만 쓰는 단축키. */
-const TEAM_KEYS = [...KEYS.slice(0, 4), ['설치, 해제', 'E 누르고 있기'], ...KEYS.slice(4)];
+/** 팀전에서 쓰는 단축키. 아이템이 없고 설치가 있다. */
+const TEAM_KEYS = [...KEYS.slice(0, 4), ['설치, 해제', 'E 누르고 있기'], ...KEYS.slice(4).filter(([name]) => name !== '아이템')];
 const BANNER = 30;
 const clock = (ms) => `${Math.floor(Math.max(0, ms) / 60000)}:${String(Math.floor(Math.max(0, ms) / 1000) % 60).padStart(2, '0')}`;
 /** 팀전 라운드가 끝난 까닭. 순서와 상관없이 서버의 Rollout과 같은 말을 쓴다. */
@@ -533,6 +533,8 @@ export class Shell {
     const { ui, game } = this, me = game.mine;
     if (!me) return;
     const cells = [['warn', `${me.gold}`, '#d6ae58'], ['check', `K ${me.kills}`, C.green], ['close', `D ${me.deaths}`, C.red], ['branch', `W ${game.sides[me.team - 1]?.wins ?? me.wins}/${game.round.wins}`, C.soft]];
+    // 팀전에는 황금똥이 없다.
+    if (game.sides.length) cells.shift();
     if (this.broken) cells.unshift(['warn', `${this.field.world.failed}`, FAULT]);
     const y = body.y + 17, size = ([, text]) => ui.measure(text, FONT.bold) + 34, wide = cells.reduce((sum, cell) => sum + size(cell), 0);
     const part = Math.max(0, me.hp) / me.maxHp, blood = me.alive ? health(part) : C.faint, bar = 96, hp = Math.max(0, me.hp);
@@ -588,7 +590,7 @@ export class Shell {
     const spent = `${REASONS[report.reason] ? `${REASONS[report.reason]} · ` : ''}Build #${report.round} · ${Math.floor(report.seconds / 60)} min ${report.seconds % 60} sec`;
     ui.text(spent, right - ui.measure(spent, FONT.small), mid, C.faint, FONT.small);
     const columns = decided ? [['전체 킬', 'allKills', 150, C.text], ['전체 데스', 'allDeaths', 76, '#c98b8b'], ['승', 'wins', 14, C.green]]
-      : [['황금똥', 'gold', 190, '#d6ae58'], ['킬', 'kills', 136, C.text], ['데스', 'deaths', 76, '#c98b8b'], ['승', 'wins', 14, C.green]];
+      : [...(teams ? [] : [['황금똥', 'gold', 190, '#d6ae58']]), ['킬', 'kills', 136, C.text], ['데스', 'deaths', 76, '#c98b8b'], ['승', 'wins', 14, C.green]];
     const put = (value, off, color, font) => ui.text(value, right - off - ui.measure(value, font), top, color, font);
     let top = y + 90 + extra;
     for (const [head, , off] of columns) put(head, off, C.faint, FONT.small);
@@ -688,7 +690,7 @@ export class Shell {
       const columns = [['D', p?.deaths, '#c98b8b', 14], ['K', p?.kills, C.text, 36]];
       if (row.name === (tight ? 'Tasks' : 'build') && !p && !this.hidden) {
         columns.forEach(([head, , , at]) => ui.text(head, x + w - at - ui.measure(head, FONT.bold), mid, C.soft, FONT.bold));
-        ui.icon('warn', x + w - 74, top + 4, '#d6ae58');
+        if (!sides.length) ui.icon('warn', x + w - 74, top + 4, '#d6ae58');
       }
       if (!p) {
         const own = side && side.team === game.mine?.team;
@@ -699,17 +701,17 @@ export class Shell {
           // 이긴 라운드는 팀에게는 비어 있는 D 칸에.
           if (side.wins) this.dots(x + w - 11 - side.wins * 9, mid, side.wins, side.wins);
         }
-        if (side) [[side.kills, C.text, 36], [side.gold, '#d6ae58', 58]].forEach(([value, color, at]) => ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, color, FONT.bold));
+        if (side) ui.text(side.kills, x + w - 36 - ui.measure(side.kills, FONT.bold), mid, C.text, FONT.bold);
         return;
       }
       // 자리를 비웠거나 이번 라운드에서 쓰러진 사람은 흐리게.
       const dim = p.away || (p.out && !p.alive);
       ui.text(row.rank, left, mid, C.faint, FONT.small);
       left += row.rank > 9 ? 20 : 14;
-      for (const [, value, color, at] of [...columns, ['', p.gold, '#d6ae58', 58]]) ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, dim ? C.faint : color, FONT.bold);
+      for (const [, value, color, at] of sides.length ? columns : [...columns, ['', p.gold, '#d6ae58', 58]]) ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, dim ? C.faint : color, FONT.bold);
       const marks = sides.length ? 0 : p.wins, used = ui.text(p.name, left, mid, dim ? C.faint : p.id === game.me ? C.text : '#bcbec4', FONT.ui, x + w - 80 - left - marks * 9);
       if (marks) this.dots(left + used + 6, mid, marks, marks);
-      ui.hit(x + 6, top, w - 12, ROW, { tip: `${row.rank}등 ${p.name}: 황금똥 ${p.gold}, 킬 ${p.kills}, 쓰러짐 ${p.deaths}, 이긴 라운드 ${p.wins}` });
+      ui.hit(x + 6, top, w - 12, ROW, { tip: `${row.rank}등 ${p.name}: ${sides.length ? '' : `황금똥 ${p.gold}, `}킬 ${p.kills}, 쓰러짐 ${p.deaths}, 이긴 라운드 ${p.wins}` });
     }));
   }
 

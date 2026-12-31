@@ -21,9 +21,9 @@ final class Rollout {
     static final int AWAY_MILLIS = 20_000;
     private static final double REACH = 14;
 
-    /** [이름, 첫 줄, 끝 줄, 첫 칸, 끝 칸]. 모두 오른쪽, 곧 수비 쪽에 가깝다. */
+    /** [이름, 첫 줄, 끝 줄, 첫 칸, 끝 칸]. 수비 쪽 두 방의 바닥이고, 벽이나 상자와 겹치지 않는다. */
     enum Site {
-        A(1, 8, 120, 148), B(37, 46, 117, 139);
+        A(3, 11, 112, 136), B(35, 42, 112, 134);
 
         final int top, bottom, left, right;
 

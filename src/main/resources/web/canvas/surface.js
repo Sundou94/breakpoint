@@ -371,6 +371,7 @@ export class Field {
       ctx.fillRect(area.x, toY(caret * CELL_H), area.w, LINE);
     }
     this.regions(ctx, toX, toY);
+    this.outlook(ctx, area, toX, toY);
     for (const f of this.flashes) this.mark(ctx, f, toX, toY);
     if (mine && me?.alive && !this.blinks(me)) {
       ctx.fillStyle = this.clock - (mine.hurtAt ?? -9999) < 220 ? '#5a3a3a' : '#343843';
@@ -426,6 +427,31 @@ export class Field {
       } else this.arrow(ctx, px, py, Math.atan2(y - py, x - px));
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** 지금 볼 수 있는 범위. 안쪽은 바탕이 조금 밝고, 벽 모서리에서 뻗는 경계에는 옅은 선이 있다. 글자 밑에 깔려 글자색은 그대로다. */
+  outlook(ctx, area, toX, toY) {
+    const { game, world } = this, eye = game.find(this.eye), v = this.views.get(this.eye);
+    if (!v || !eye?.alive || (eye.id === game.me && eye.profilingUntil > this.clock)) return;
+    const key = `${v.x},${v.y},${world.version}`;
+    if (this.seen?.key !== key || this.seen.world !== world) this.seen = { key, world, points: world.outlook(v.x, v.y) };
+    const { points } = this.seen;
+    ctx.beginPath();
+    for (const p of points) ctx.lineTo(toX(p.x), toY(p.y));
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(160,190,230,.045)';
+    ctx.fill();
+    ctx.strokeStyle = '#4b5a6b';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    points.forEach((p, i) => {
+      if (!p.edge) return;
+      ctx.moveTo(toX(points[i - 1].x), toY(points[i - 1].y));
+      ctx.lineTo(toX(p.x), toY(p.y));
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   /** 설치 구역의 화면 자리. */

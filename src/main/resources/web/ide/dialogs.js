@@ -107,13 +107,14 @@ export class Dialogs {
   }
 
   draw(w, h, now) {
-    const { ui } = this, teams = Boolean(this.game.room?.teams), dw = Math.min(740, w - 24), dh = teams ? 556 : 516;
+    const { ui } = this, teams = Boolean(this.game.room?.teams), dw = Math.min(740, w - 24), dh = teams ? 390 : 516;
     const { x, y } = this.window('Run/Debug Configurations', w, h, dw, dh), left = x + 24, wide = dw - 48;
     let top = y + 54;
     this.nameRow(left, top, now);
     if (teams) this.teamRow(left, top += 40, wide);
     this.cards(left, top + 44, wide, now);
-    this.tasks(left, top + 258, wide);
+    // 팀전에는 아이템이 없다.
+    if (!teams) this.tasks(left, top + 258, wide);
     const right = left + wide, low = y + dh - 41;
     ui.text(this.choosing ? '1, 2, 3으로 고르고 Enter로 시작' : '쏘거나 맞은 뒤라면 다음에 설 때부터 바뀜', left, low + 14, C.faint, FONT.small);
     ui.button(this.choosing ? 'Run' : 'OK', right - 76, low, { primary: true, w: 76, onClick: () => this.apply() });
@@ -164,8 +165,11 @@ export class Dialogs {
       ui.text(role.name, cx + 92, y + 40, C.text, FONT.title);
       ui.text(role.role, cx + 92, y + 60, C.soft, FONT.small);
       ui.text(role.note, cx + 16, y + 100, C.text, FONT.small, cw - 28);
-      [...role.facts, ['체력 / 속도', `${role.hp} / ${role.speed}`]].forEach(([name, value], k) => {
+      [...role.facts, ['체력 / 속도', `${role.hp} / ${role.speed}`]].forEach(([name, fact], k) => {
+        let value = fact;
         ui.text(name, cx + 16, y + 122 + k * 18, C.faint, FONT.small);
+        // 팀전에는 주울 것이 없다.
+        if (value === '주워야 씀' && this.game.room?.teams) value = '없음';
         ui.text(value, cx + 84, y + 122 + k * 18, C.soft, FONT.small, cw - 94);
       });
       ui.hit(cx, y, cw, ch, { cursor: 'pointer', onClick: () => { this.chassis = i; } });
