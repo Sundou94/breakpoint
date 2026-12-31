@@ -11,7 +11,7 @@ enum Template {
     INDENT("들여쓰기지옥", "탁 트인 벌판. 몸을 숨길 짧은 벽만 있음", "chore/split-config", "src/main/resources/application.yml"),
     LOGS("로그폭주", "끝까지 이어지는 긴 복도. 라이플이 유리함", "fix/log-level", "server.log"),
     CALLBACK("콜백지옥", "겹겹이 둘러싼 방. 황금똥이 한가운데 몰림", "feature/async-await", "src/main/resources/orders.js"),
-    WAREHOUSE("머지컨플릭트", "팀전. 방과 복도로 된 건물 안, 통로 셋. 아이템 없음", "feature/warehouse", "src/main/resources/inventory.py", true);
+    WAREHOUSE("머지컨플릭트", "팀전. 방과 복도로 된 건물 안, 긴 통로 셋. 아이템 없음", "feature/warehouse", "src/main/resources/inventory.py", true);
 
     final String title;
     final String note;

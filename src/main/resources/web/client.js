@@ -1,6 +1,9 @@
 /** 서버에서 온 소식을 모아 두는 곳. 날아가는 것은 서버와 같은 식으로 여기서도 계산해 그린다. */
 
-import { CELL_H } from './canvas/document.js';
+import { CELL_H, CELL_W } from './canvas/document.js';
+
+/** 설치된 폭탄에 손이 닿는 거리. 서버의 Rollout과 같다. */
+const REACH = 14;
 
 /** 순서와 수치는 서버의 Runner와 같다. */
 export const WEAPONS = [
@@ -314,6 +317,16 @@ export class Game {
   /** 팀전에서 내가 공격팀인가. */
   get attacking() {
     return Boolean(this.rollout && this.mine?.team === this.rollout.attackers);
+  }
+
+  /** 지금 이 자리에서 E를 누르면 되는 일. 폭탄을 들고 구역 안에 섰으면 install, 설치된 폭탄 옆에 섰으면 revert, 아니면 빈 글자. */
+  get offer() {
+    const { rollout, mine } = this;
+    if (!rollout?.running || this.result || !mine?.alive || !this.free || rollout.busy) return '';
+    if (!this.attacking) return rollout.state === 'LIVE' && Math.hypot(mine.x - rollout.x, mine.y - rollout.y) < REACH ? 'revert' : '';
+    const row = mine.y / CELL_H, col = mine.x / CELL_W;
+    const inside = this.world.sites.some((s) => row >= s.top && row < s.bottom && col >= s.left && col < s.right);
+    return inside && rollout.state === 'HELD' && rollout.holder === this.me ? 'install' : '';
   }
 
   move(id, next) {

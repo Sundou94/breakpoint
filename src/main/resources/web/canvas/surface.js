@@ -393,6 +393,7 @@ export class Field {
     this.shells(ctx, toX, toY);
     this.scraps(ctx, toX, toY);
     this.authors(ctx, toX, toY);
+    this.hint(ctx, toX, toY);
     this.gutter(ctx, area, from, to, caret, toY);
   }
 
@@ -439,11 +440,11 @@ export class Field {
     ctx.beginPath();
     for (const p of points) ctx.lineTo(toX(p.x), toY(p.y));
     ctx.closePath();
-    ctx.fillStyle = 'rgba(160,190,230,.045)';
+    ctx.fillStyle = 'rgba(160,190,230,.018)';
     ctx.fill();
-    ctx.strokeStyle = '#4b5a6b';
+    ctx.strokeStyle = '#2b2e33';
     ctx.lineWidth = 1;
-    ctx.setLineDash([4, 4]);
+    ctx.setLineDash([2, 6]);
     ctx.beginPath();
     points.forEach((p, i) => {
       if (!p.edge) return;
@@ -678,12 +679,44 @@ export class Field {
     }
   }
 
+  /** E를 누를 수 있는 자리에 서면 내 옆에만 뜨는 안내. 편집기의 인레이 힌트처럼 작고, 글자가 없는 쪽에 놓인다. */
+  hint(ctx, toX, toY) {
+    const { game, world } = this, v = this.views.get(game.me), { offer } = game;
+    if (!offer || !v) return;
+    const text = offer === 'install' ? '3초 누르면 설치' : '5초 누르면 해제';
+    ctx.font = SMALL;
+    ctx.textBaseline = 'middle';
+    const w = Math.ceil(ctx.measureText(text).width) + 34, left = this.area.x + GUTTER, right = this.area.x + this.area.w - 14, mx = Math.round(toX(v.x)), my = Math.round(toY(v.y));
+    // 오른쪽, 왼쪽, 위, 아래 가운데 가려지는 글자가 가장 적은 곳
+    const covered = ([x, y]) => {
+      let n = x < left || x + w > right ? 99 : 0;
+      for (let r = Math.floor((y - 9 - toY(0)) / LINE); r <= Math.floor((y + 8 - toY(0)) / LINE); r++) {
+        for (let c = Math.floor((x - toX(0)) / CELL); c <= Math.floor((x + w - toX(0)) / CELL); c++) if ((world.rows[r]?.[c] || ' ') !== ' ') n++;
+      }
+      return n;
+    };
+    const [x, y] = [[mx + 20, my], [mx - 20 - w, my], [mx - (w >> 1), my - 25], [mx - (w >> 1), my + 32]].reduce((a, b) => (covered(b) < covered(a) ? b : a));
+    ctx.fillStyle = '#2b2d30';
+    ctx.beginPath();
+    ctx.roundRect(x, y - 9, w, 18, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#5a5d63';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x + 5.5, y - 6.5, 15, 13, 3);
+    ctx.stroke();
+    ctx.fillStyle = '#ced0d6';
+    ctx.fillText('E', x + 9.5, y + 0.5);
+    ctx.fillStyle = '#9da0a8';
+    ctx.fillText(text, x + 27, y + 0.5);
+  }
+
   /** 줄 끝에 흐리게 붙는 작성자 표시. 이름, 체력, 든 금, 방금 있었던 일을 여기에만 적는다. */
   authors(ctx, toX, toY) {
     const { game, world } = this, rows = new Map(), now = performance.now();
     for (const p of game.players) {
       const v = this.views.get(p.id);
-      if (!p.playing || !v || v.shown < 0.3) continue;
+      if (!p.playing || !v || v.shown < 0.3 || (p.id === game.me && game.offer)) continue;
       const fresh = v.note && this.clock - v.noteAt < 2600, chat = game.chats.findLast((c) => c.id === p.id);
       let text = p.alive ? `${p.name}, ${p.hp}` : `${p.name}, deleted`;
       if (p.heldUntil > now) text += ' (suspended)';
