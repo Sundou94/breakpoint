@@ -96,9 +96,19 @@ final class SessionRegistry {
         } else if (verb.equals("leave")) {
             connection.session.leave(connection, true);
             wait(connection);
+        } else if (verb.equals("shutdown")) {
+            shutdown(connection);
         } else {
             connection.session.command(connection.member, verb, rest);
         }
+    }
+
+    /** 방장만 게임을 끝낼 수 있다. 방에 있던 사람은 모두 방 고르는 화면으로 나간다. */
+    private void shutdown(WebServer.Connection connection) {
+        SessionService room = connection.session;
+        if (!room.isHost(connection.member)) return;
+        rooms.remove(room.id);
+        for (WebServer.Connection each : room.shut()) wait(each);
     }
 
     private void choose(WebServer.Connection connection, String verb, String rest) {

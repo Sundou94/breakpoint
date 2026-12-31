@@ -63,6 +63,9 @@ export class Game {
     /** 팀전이면 두 팀의 합계와, 설치 임무의 진행. */
     this.sides = [];
     this.rollout = null;
+    /** 방장의 id. 한 게임이 끝나 방에 다시 모이는 중이면 lobby가 있다. */
+    this.host = 0;
+    this.lobby = null;
     this.world = null;
     this.shells = new Map();
     this.coins = new Map();
@@ -167,10 +170,26 @@ export class Game {
     this.clear();
   }
 
+  /** 방장만 된다. 서버가 모두를 방 고르는 화면으로 내보낸다. */
+  shutdown() {
+    this.send('shutdown');
+  }
+
+  get hosting() {
+    return this.host !== 0 && this.host === this.me;
+  }
+
+  /** 방에 다시 모이는 동안 보일 한 줄. */
+  get gathering() {
+    if (!this.lobby) return '';
+    const people = this.players.filter((p) => !p.bot), left = this.lobby.until ? Math.max(0, Math.ceil((this.lobby.until - performance.now()) / 1000)) : 0;
+    return `모두 고르면 새 게임 시작 (${people.filter((p) => p.ready).length}/${people.length}명)${left ? `. 늦어도 ${left}초 뒤 시작` : ''}`;
+  }
+
   /** 방에 관한 것을 모두 비우고 고르는 화면으로 간다. */
   clear() {
     sessionStorage.removeItem('breakpoint.room');
-    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, sides: [], rollout: null, round: { round: 1, goal: 20, wins: 3, start: 0, nextAt: 0 } });
+    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, sides: [], rollout: null, host: 0, lobby: null, round: { round: 1, goal: 20, wins: 3, start: 0, nextAt: 0 } });
     this.shells.clear();
     this.coins.clear();
     this.emit('leave');
@@ -201,6 +220,12 @@ export class Game {
         this.clear();
         this.notice = message.t === 'full' ? `방은 ${message.most}개까지 열 수 있어요.` : '그 방은 이미 닫혔어요.';
         break;
+      case 'closed': {
+        const own = message.id === this.me;
+        this.clear();
+        this.notice = own ? '게임을 종료했어요.' : `방장 ${message.by} 님이 게임을 종료했어요.`;
+        break;
+      }
       case 'moved':
         // 같은 사람이 다른 탭에서 들어왔다. 이 탭은 새 사람이 되어 고르는 화면으로 간다.
         freshToken();
@@ -221,6 +246,11 @@ export class Game {
       case 'roster':
         this.sync(message.members, now);
         this.sides = message.sides;
+        this.host = message.host;
+        break;
+      case 'lobby':
+        this.lobby = message.open ? { until: message.left ? now + message.left : 0 } : null;
+        this.emit('lobby', message);
         break;
       case 'rollout':
         this.follow(message, now);
@@ -312,6 +342,11 @@ export class Game {
     if (was?.state !== 'LIVE' && next.state === 'LIVE') this.log('warn', `package installed at ${next.site}`);
     if (next.state === 'LOOSE' && was?.state === 'HELD') this.log('info', 'package dropped');
     if (next.running && !was?.running) this.log('info', `:${TEAMS[next.attackers]} installs, :${TEAMS[3 - next.attackers]} reviews`);
+  }
+
+  /** 이 방에 사람이 나뿐인가. 그럴 때만 연습 상대를 부를 수 있다. */
+  get alone() {
+    return !this.players.some((p) => !p.bot && p.id !== this.me);
   }
 
   /** 팀전에서 내가 공격팀인가. */

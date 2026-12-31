@@ -115,7 +115,9 @@ addEventListener('keydown', (e) => {
   }
   if (shell.report && /^(Enter|Digit[1-3])$/.test(e.code)) {
     e.preventDefault();
-    if (e.code === 'Enter') shell.report = null;
+    if (shell.report.decided) {
+      if (e.code === 'Enter') shell.comeBack();
+    } else if (e.code === 'Enter') shell.report = null;
     else shell.dialogs.swap(Number(e.code[5]) - 1);
     return;
   }

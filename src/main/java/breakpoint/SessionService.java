@@ -23,7 +23,11 @@ final class SessionService {
     static final int REST_MILLIS = 10_000;
     /** 라운드를 이만큼 먼저 이기면 최종 승리다. 그다음에는 승수를 비우고 새 판을 연다. */
     static final int WINS = Integer.getInteger("wins", 3);
-    static final int FINAL_MILLIS = 15_000;
+    static final int FINAL_MILLIS = Integer.getInteger("finalSeconds", 15) * 1000;
+    /** 최종 승리 뒤 방에 다시 모일 때, 첫 사람이 고르고 나서 나머지를 기다리는 시간. */
+    static final int GATHER_MILLIS = Integer.getInteger("gatherSeconds", 20) * 1000;
+    /** 방장이 끊기고 이만큼 돌아오지 않으면 다음 사람이 방장이 된다. */
+    static final int HAND_OVER_MILLIS = 10_000;
     /** 아무도 없는 방을 없애기까지. 새로 고치는 사이에 사라지지 않게 조금 기다린다. */
     static final int LINGER_MILLIS = 20_000;
     static final int COIN_MILLIS = 2_200;
@@ -55,6 +59,12 @@ final class SessionService {
     private long nextRoundAt;
     /** 방금 끝난 라운드로 최종 승리가 났는가. */
     private boolean decided;
+    /** 한 게임이 끝나 방에 다시 모이는 중인가. 모두 고르면 새 게임을 연다. */
+    private boolean gathering;
+    /** 다 고르지 않았어도 시작하는 때. 아직 아무도 고르지 않았으면 0. */
+    private long gatherUntil;
+    /** 방장. 방을 만든 사람이고, 나가면 가장 먼저 들어온 사람이 이어받는다. */
+    private Member host;
     private boolean dirty;
 
     SessionService(String id, String title, Template template) {
@@ -89,9 +99,8 @@ final class SessionService {
     /** 같은 토큰으로 돌아오면 이름과 점수를 이어 간다. */
     void join(WebServer.Connection connection, String token, String setup, String name) {
         long now = System.currentTimeMillis();
-        Member member = find(token);
-        if (member == null) {
-            member = new Member(nextId++, token);
+        Member known = find(token), member = known == null ? new Member(nextId++, token) : known;
+        if (known == null) {
             members.add(member);
             member.name = unique(name, member);
             equip(member, setup);
@@ -102,9 +111,12 @@ final class SessionService {
             equip(member, setup);
             if (!name.trim().isEmpty()) member.name = unique(name, member);
         }
+        if (members.stream().anyMatch(p -> p != member && p.connection != null)) dismiss(now);
+        else if (host != member) appoint(member);
         member.connection = connection;
         // 처음 들어왔으면 직업을 고를 때까지 기다린다. 새로 고친 것이면 바로 이어 간다.
         member.away = member.fresh;
+        member.returned = member.fresh && decided && nextRoundAt != 0;
         if (member.fresh) member.team = template.teams ? smaller(member) : 0;
         connection.member = member;
         connection.send(Json.of("welcome").put("id", member.id).put("room", id).put("title", title).put("template", template.ordinal()).put("teams", template.teams).put("fresh", member.fresh));
@@ -112,6 +124,7 @@ final class SessionService {
         connection.send(coinList());
         connection.send(roundNews(now));
         if (rollout != null) connection.send(rollout.describe(now));
+        if (gathering) connection.send(lobby(false, now));
         log("info", member.name + " connected");
         if (!member.playing && !member.isAbsent() && now >= member.restartAt && !barred(member, now)) attach(member, now);
         dirty = true;
@@ -128,9 +141,37 @@ final class SessionService {
         if (gone) {
             withdraw(member, member.absentAt);
             member.fresh = true;
+            if (host == member) succeed();
         }
         log("info", member.name + " disconnected");
         dirty = true;
+    }
+
+    private void appoint(Member member) {
+        host = member;
+        dirty = true;
+    }
+
+    boolean isHost(Member member) {
+        return member == host;
+    }
+
+    /** 남은 사람 가운데 가장 먼저 들어온 사람이 방장이 된다. 아무도 없으면 다음에 들어오는 사람이다. */
+    private void succeed() {
+        Member next = members.stream().filter(p -> p != host && p.connection != null).findFirst().orElse(null);
+        appoint(next);
+        if (next != null) log("info", next.name + " is now the project owner");
+    }
+
+    /** 방장이 게임을 끝냈다. 모두를 내보내고 그 접속들을 돌려준다. */
+    List<WebServer.Connection> shut() {
+        List<WebServer.Connection> all = new ArrayList<>();
+        for (Member p : members) if (p.connection != null) all.add(p.connection);
+        Json news = Json.of("closed").put("by", host == null ? "" : host.name).put("id", host == null ? 0 : host.id);
+        broadcast(news);
+        for (WebServer.Connection each : all) each.member = null;
+        members.clear();
+        return all;
     }
 
     /** 들고 있던 금을 두고 바로 빠진다. 다시 서면 처음부터다. */
@@ -192,6 +233,7 @@ final class SessionService {
             case "setup":  configure(member, rest, now); break;
             case "away":   leaveDesk(member, number(rest, 0) == 1, now); break;
             case "pool":   resize(); break;
+            case "back":   comeBack(member, now); break;
             case "chat":   chat(member, rest); break;
             default:       break;
         }
@@ -306,9 +348,21 @@ final class SessionService {
         dirty = true;
     }
 
+    /** 연습 상대는 혼자일 때만 부를 수 있다. */
     private void resize() {
+        if (people() > 1) return;
         pool = (pool + 1) % POOL.length;
         log("info", "worker pool size = " + POOL[pool]);
+    }
+
+    /** 다른 사람이 들어오면 연습 상대를 모두 돌려보내고, 연습하며 쌓은 기록도 비워 새 판을 연다. */
+    private void dismiss(long now) {
+        if (pool == 0 && members.stream().noneMatch(p -> p.worker != null)) return;
+        pool = 0;
+        members.removeIf(p -> p.worker != null);
+        log("info", "worker pool closed, new build started");
+        decided = true;
+        begin(now);
     }
 
     private void chat(Member member, String text) {
@@ -329,7 +383,14 @@ final class SessionService {
         emptyAt = 0;
         if (startedAt == 0) open(now);
         fillPool();
-        if (nextRoundAt != 0 && now >= nextRoundAt) begin(now);
+        if (host != null && host.connection == null && now - host.absentAt > HAND_OVER_MILLIS && people() > 0) succeed();
+        // 최종 결과를 모두 닫고 돌아왔으면 남은 시간을 기다리지 않는다.
+        if (decided && nextRoundAt != 0 && members.stream().allMatch(p -> p.worker != null || p.connection == null || p.returned)) nextRoundAt = now;
+        if (nextRoundAt != 0 && now >= nextRoundAt) {
+            gathering = decided;
+            begin(now);
+            if (gathering) regroup(now);
+        }
         if (nextRoundAt == 0) sprinkle(now);
         for (Member p : new ArrayList<>(members)) {
             if (p.alive) act(p, now);
@@ -339,8 +400,66 @@ final class SessionService {
         for (Member p : members) {
             if (p.alive && p.hp <= 0) terminate(p, now);
         }
+        if (gathering && gathered(now)) {
+            gathering = false;
+            broadcast(Json.of("lobby").put("open", false));
+            log("info", "all configurations ready");
+            open(now);
+        }
         judge(now);
         flush(now);
+    }
+
+    // ---------------------------------------------------------------- 한 게임이 끝난 뒤
+
+    /** 결과를 다 본 사람은 먼저 방으로 돌아와 직업과 팀을 고른다. */
+    private void comeBack(Member member, long now) {
+        if (!decided || nextRoundAt == 0 || member.returned) return;
+        member.returned = true;
+        reseat(member, now);
+    }
+
+    /** 처음 들어왔을 때처럼 고르고 나야 자리에 선다. */
+    private void reseat(Member member, long now) {
+        member.fresh = member.away = true;
+        idle(member);
+        member.absentAt = now;
+        member.playing = member.alive = member.resume = false;
+        member.restartAt = now;
+        dirty = true;
+    }
+
+    /** 새 게임을 열기 전에 모두 방으로 모은다. 먼저 고른 사람은 기다리는 동안 자유롭게 다닌다. */
+    private void regroup(long now) {
+        gatherUntil = 0;
+        for (Member p : members) {
+            if (p.worker != null) continue;
+            boolean seated = p.returned;
+            p.returned = false;
+            if (!seated) reseat(p, now);
+            if (p.connection != null) p.connection.send(lobby(!seated, now));
+        }
+    }
+
+    /** pick이면 그 사람에게 고르는 창을 띄운다. */
+    private Json lobby(boolean pick, long now) {
+        return Json.of("lobby").put("open", true).put("pick", pick).put("left", gatherUntil == 0 ? 0 : (int) Math.max(1, gatherUntil - now));
+    }
+
+    /** 모두 골랐거나, 누군가 고르고 나서 충분히 기다렸는가. */
+    private boolean gathered(long now) {
+        long here = 0, ready = 0;
+        for (Member p : members) {
+            if (p.worker != null || p.connection == null) continue;
+            here++;
+            if (p.isReady()) ready++;
+        }
+        if (ready == 0) return false;
+        if (gatherUntil == 0 && ready < here) {
+            gatherUntil = now + GATHER_MILLIS;
+            broadcast(lobby(false, now));
+        }
+        return ready == here || now >= gatherUntil;
     }
 
     // ---------------------------------------------------------------- 라운드와 금
@@ -383,7 +502,7 @@ final class SessionService {
     }
 
     private void judge(long now) {
-        if (nextRoundAt != 0) return;
+        if (nextRoundAt != 0 || gathering) return;
         if (rollout != null) {
             advance(now);
             return;
@@ -398,7 +517,7 @@ final class SessionService {
 
     /** 두 팀에 모두 사람이 있는가. */
     private boolean ready() {
-        return present(1) && present(2);
+        return !gathering && present(1) && present(2);
     }
 
     private boolean present(int team) {
@@ -567,6 +686,7 @@ final class SessionService {
     /** 아무도 없으면 멈춰 두고, 불러 둔 워커도 돌려보낸다. */
     private void rest(long now) {
         if (emptyAt == 0) emptyAt = now;
+        gathering = false;
         pool = 0;
         members.removeIf(p -> p.worker != null);
         for (Member p : members) p.playing = p.alive = false;
@@ -751,7 +871,7 @@ final class SessionService {
         for (Member p : members) {
             if (p.worker != null || p.connection != null || p.playing) list.add(p.describe(now));
         }
-        broadcast(Json.of("roster").put("members", list).put("sides", sides()));
+        broadcast(Json.of("roster").put("members", list).put("sides", sides()).put("host", host == null ? 0 : host.id));
     }
 
     private void log(String level, String text) {

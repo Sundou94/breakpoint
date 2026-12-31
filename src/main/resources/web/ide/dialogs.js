@@ -9,6 +9,7 @@ import { C, FONT } from './ui.js';
  */
 
 const SLOTS = 2;
+const TEAM_ROW = 60;
 const number = (text, most) => Math.max(0, Math.min(most, Number(text) || 0));
 
 export class Dialogs {
@@ -33,7 +34,7 @@ export class Dialogs {
     this.open = true;
     this.before = [this.chassis, this.items];
     this.name = this.game.mine?.name || this.game.name || '';
-    this.team = this.choosing ? 0 : this.game.mine?.team || 0;
+    this.team = this.game.mine?.team || 0;
     this.input.close();
   }
 
@@ -88,6 +89,7 @@ export class Dialogs {
   key(code) {
     if (/^(Digit|Numpad)[1-3]$/.test(code)) this.chassis = Number(code.slice(-1)) - 1;
     else if (code === 'ArrowRight' || code === 'ArrowLeft') this.chassis = (this.chassis + (code === 'ArrowRight' ? 1 : CHASSIS.length - 1)) % CHASSIS.length;
+    else if (this.game.room?.teams && (code === 'ArrowUp' || code === 'ArrowDown')) this.pickTeam(3 - this.team);
     else if (code === 'Enter' || code === 'NumpadEnter') this.apply();
   }
 
@@ -107,18 +109,20 @@ export class Dialogs {
   }
 
   draw(w, h, now) {
-    const { ui } = this, teams = Boolean(this.game.room?.teams), dw = Math.min(740, w - 24), dh = teams ? 390 : 516;
+    const { ui } = this, teams = Boolean(this.game.room?.teams), dw = Math.min(740, w - 24), dh = teams ? 420 : 516;
     const { x, y } = this.window('Run/Debug Configurations', w, h, dw, dh), left = x + 24, wide = dw - 48;
     let top = y + 54;
     this.nameRow(left, top, now);
-    if (teams) this.teamRow(left, top += 40, wide);
-    this.cards(left, top + 44, wide, now);
+    if (teams) this.teamRow(left, top + 42, wide);
+    this.cards(left, top + (teams ? 42 + TEAM_ROW + 12 : 44), wide, now);
     // 팀전에는 아이템이 없다.
     if (!teams) this.tasks(left, top + 258, wide);
     const right = left + wide, low = y + dh - 41;
-    ui.text(this.choosing ? '1, 2, 3으로 고르고 Enter로 시작' : '쏘거나 맞은 뒤라면 다음에 설 때부터 바뀜', left, low + 14, C.faint, FONT.small);
+    const note = this.choosing && this.game.gathering;
+    ui.text(note || (this.choosing ? `${teams ? '팀은 위아래 화살표, 캐릭터는 ' : ''}1, 2, 3으로 고르고 Enter로 시작` : '쏘거나 맞은 뒤라면 다음에 설 때부터 바뀜'), left, low + 14, note ? C.soft : C.faint, FONT.small);
     ui.button(this.choosing ? 'Run' : 'OK', right - 76, low, { primary: true, w: 76, onClick: () => this.apply() });
-    ui.button('Cancel', right - 162, low, { w: 76, onClick: () => this.cancel() });
+    if (!this.choosing) ui.button('Cancel', right - 162, low, { w: 76, onClick: () => this.cancel() });
+    else ui.button('방 선택 화면으로', right - 206, low, { w: 120, onClick: () => this.cancel() });
   }
 
   nameRow(x, y, now) {
@@ -131,20 +135,37 @@ export class Dialogs {
     ui.hit(x + 72, y, 260, 30, { cursor: 'text', onClick: () => { if (!on) input.open('name', this.name, 12, () => this.apply()); } });
   }
 
-  /** 브랜치 두 개가 두 팀이다. */
-  teamRow(x, y) {
-    const { ui, game } = this;
-    ui.text('Branch:', x, y + 15, C.soft);
-    let left = x + 72;
-    TEAMS.forEach((name, i) => {
-      if (!i && !this.choosing) return;
-      const count = game.players.filter((p) => p.team === i && p.id !== game.me && (p.bot || !p.away)).length, label = i ? `${name}  ${count}명` : '자동', wide = ui.measure(label) + 48, on = this.team === i;
-      ui.rect(left, y, wide, 30, on ? '#2e3a52' : ui.over(left, y, wide, 30) ? '#323438' : C.editor, 5);
-      ui.frame(left, y, wide, 30, on ? C.accent : C.edge, 5);
-      ui.icon(i ? 'branch' : 'rerun', left + 10, y + 7, on ? C.text : C.soft);
-      ui.text(label, left + 33, y + 15);
-      ui.hit(left, y, wide, 30, { cursor: 'pointer', tip: i ? '사람 수가 너무 차이 나면 적은 쪽으로 들어감' : '사람이 적은 쪽으로', onClick: () => { this.team = i; } });
-      left += wide + 8;
+  /** 그 팀에 있는 다른 사람들. */
+  crew(team) {
+    return this.game.players.filter((p) => p.team === team && p.id !== this.game.me);
+  }
+
+  /** 두 명 넘게 차이가 나게 되는 쪽으로는 들어갈 수 없다. 서버도 같은 식으로 센다. */
+  full(team) {
+    return this.crew(team).length > this.crew(3 - team).length + 1;
+  }
+
+  pickTeam(team) {
+    if (!this.full(team)) this.team = team;
+  }
+
+  /** 두 팀을 나란히 놓고 누가 있는지 보여 준다. 처음에는 사람이 적은 쪽이 골라져 있다. */
+  teamRow(x, y, w) {
+    const { ui, game } = this, cw = (w - 10) / 2;
+    this.team ||= game.mine?.team || 0;
+    if (this.team && this.full(this.team) && !this.full(3 - this.team)) this.team = 3 - this.team;
+    [1, 2].forEach((team, i) => {
+      const cx = x + i * (cw + 10), on = this.team === team, crew = this.crew(team), full = this.full(team), attack = team === (game.rollout?.attackers || 1);
+      ui.rect(cx, y, cw, TEAM_ROW, on ? '#2e3a52' : !full && ui.over(cx, y, cw, TEAM_ROW) ? '#323438' : C.editor, 6);
+      ui.frame(cx, y, cw, TEAM_ROW, on ? C.accent : C.edge, 6, on ? 2 : 1);
+      ui.icon('branch', cx + 14, y + 11, on ? C.text : C.soft);
+      const end = cx + 38 + ui.text(TEAMS[team], cx + 38, y + 19, full ? C.faint : C.text, FONT.title);
+      ui.text(attack ? '공격팀' : '수비팀', end + 10, y + 20, full ? C.faint : attack ? C.yellow : C.blue, FONT.bold);
+      const count = `${crew.length + (on ? 1 : 0)}명`;
+      ui.text(count, cx + cw - 14 - ui.measure(count, FONT.bold), y + 19, C.soft, FONT.bold);
+      const names = [...(on ? ['나'] : []), ...crew.map((p) => p.name)].join(', ');
+      ui.text(full ? '사람이 많아서 지금은 들어갈 수 없음' : names || '아직 아무도 없음', cx + 14, y + 43, on ? C.text : C.faint, FONT.small, cw - 28);
+      ui.hit(cx, y, cw, TEAM_ROW, { cursor: full ? 'default' : 'pointer', tip: '공격과 수비는 라운드마다 바뀜', onClick: () => this.pickTeam(team) });
     });
   }
 

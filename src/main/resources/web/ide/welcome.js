@@ -71,8 +71,15 @@ export class Welcome {
     this.header(left, right, now);
     ui.rect(side, 68, w - side, 1, C.edge);
     if (!game.online || game.busy) ui.text(game.busy ? 'Opening project…' : 'Connecting…', left + 8, 100, C.faint);
-    else this.list(left, 78, right - left, h - 78);
-    if (game.notice && !this.making) ui.text(game.notice, left + 8, h - 24, C.yellow, FONT.small);
+    else {
+      // 방이 닫혔거나 방장이 게임을 끝냈으면 목록 위에 알린다.
+      const top = game.notice && !this.making ? 112 : 78;
+      if (top > 78) {
+        ui.icon('warn', left + 8, 86, C.yellow);
+        ui.text(game.notice, left + 32, 94, C.text);
+      }
+      this.list(left, top, right - left, h - top);
+    }
     if (this.making) this.wizard(w, h, now);
   }
 
@@ -82,7 +89,7 @@ export class Welcome {
     ui.rect(18, 20, 32, 32, '#4e6a8f', 7);
     ui.text('B', 29, 36, '#dfe1e5', FONT.title);
     ui.text('breakpoint', 62, 29, C.text, FONT.bold);
-    ui.text('0.9.4', 62, 46, C.faint, FONT.small);
+    ui.text('0.9.5', 62, 46, C.faint, FONT.small);
     ui.rect(10, 74, w - 20, 30, C.select, 5);
     ui.text('Projects', 22, 89);
     if (ui.over(10, 106, w - 20, 30)) ui.rect(10, 106, w - 20, 30, '#323438', 5);

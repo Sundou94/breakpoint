@@ -25,7 +25,7 @@ const TASKS = ['assemble', 'build', 'buildDependents', 'buildNeeded', 'classes',
 /** 옆에 늘 보이는 단축키. */
 const KEYS = [
   ['이동', 'W A S D'], ['조준', '마우스'], ['발사', '클릭, 누르면 연사'], ['수류탄', '우클릭, G'],
-  ['무기', '1  2  3  4'], ['아이템', '5  6'], ['채팅', 'Enter'], ['숨기기', 'Esc'],
+  ['무기', '1  2  3  4'], ['아이템', '5  6'], ['채팅', 'Enter'], ['숨기기', 'Esc'], ['나가기', '왼쪽 위 방 이름'],
 ];
 /** 숨긴 동안 같은 자리에 보이는 것. */
 const MEMBERS = ['start()', 'submit(Runnable)', 'join(Connection, String, …)', 'leave(Connection)', 'command(Member, String, …)', 'configure(Member, String, …)', 'tick(long)', 'attach(Member, long)', 'flush(long)'];
@@ -49,6 +49,8 @@ export class Shell {
     this.playing = true;
     this.scroll = new Map();
     this.popup = null;
+    /** 게임 종료를 한 번 눌렀는가. 한 번 더 누르면 정말 끝난다. */
+    this.sure = false;
     this.right = 'gradle';
     this.unread = 0;
     this.history = [];
@@ -71,11 +73,20 @@ export class Shell {
     });
     game.on('finish', (m) => {
       this.history = [...this.history.slice(-14), { title: `Build #${m.round} finished`, body: `${m.team ? `${TEAMS[m.team]} 팀` : m.name} ${m.decided ? '최종 승리' : '라운드 승리'}`, icon: 'check', color: C.green }];
+      this.sure = false;
       if (m.reason === 'shipped') this.fail(m);
       else this.report = m;
     });
     game.on('round', (m) => { if (!m.next) this.report = this.due = null; });
     game.on('welcome', (m) => { if (m.fresh && !this.dialogs.open) this.dialogs.choose(); if (this.hidden) this.dialogs.close(); });
+    // 한 게임이 끝나면 처음 들어왔을 때처럼 직업과 팀을 다시 고른다.
+    game.on('lobby', (m) => {
+      if (!m.open || !m.pick) return;
+      this.report = this.due = null;
+      this.dialogs.close();
+      this.dialogs.choose();
+      if (this.hidden) this.dialogs.close();
+    });
     game.on('chat', () => { if (!this.tool) this.unread++; });
   }
 
@@ -218,7 +229,7 @@ export class Shell {
     const title = this.hidden ? 'breakpoint' : game.room.title;
     let x = 74 + ui.text(title, 74, 20, C.text, FONT.bold, 170) + 4;
     ui.icon('down', x, 12, C.soft);
-    if (!this.hidden) ui.hit(42, 6, x - 26, 28, { cursor: 'pointer', tip: '방 나가기', onClick: () => { this.popup = this.popup === 'project' ? null : 'project'; } });
+    if (!this.hidden) ui.hit(42, 6, x - 26, 28, { cursor: 'pointer', tip: game.hosting ? '방 나가기, 게임 종료' : '방 나가기', onClick: () => { this.popup = this.popup === 'project' ? null : 'project'; this.sure = false; } });
     x += 28;
     ui.icon('branch', x, 12, C.soft);
     x += 21 + ui.text(game.world ? game.world.branch : 'main', x + 21, 20, C.text) + 4;
@@ -233,11 +244,14 @@ export class Shell {
       this.quietButtons(right);
       return;
     }
-    ui.iconButton('bug', right, 6, 28, { tip: 'Debug: 연습 상대 부르기 (1, 3, 7, 없음)', color: C.green, onClick: () => game.send('pool') });
-    right -= 32;
+    // 다른 사람이 있으면 연습 상대는 부를 수 없으니 단추도 없다.
+    if (game.alone) {
+      ui.iconButton('bug', right, 6, 28, { tip: 'Debug: 연습 상대 부르기 (1, 3, 7, 없음)', color: C.green, onClick: () => game.send('pool') });
+      right -= 32;
+    }
     ui.iconButton('run', right, 6, 28, { tip: 'Run (Space): 누르고 있으면 이어서 쏨', color: C.green, disabled: !game.free, onDown: () => this.actions.press(true) });
     right -= 30;
-    ui.iconButton('down', right, 6, 28, { tip: 'Edit Configurations: 이름, 직업, 아이템', on: this.popup === 'config', onColor: C.hover, onClick: () => { this.popup = this.popup ? null : 'config'; } });
+    ui.iconButton('down', right, 6, 28, { tip: `Edit Configurations: 이름, ${game.room?.teams ? '팀, 직업' : '직업, 아이템'}`, on: this.popup === 'config', onColor: C.hover, onClick: () => { this.popup = this.popup ? null : 'config'; } });
     this.configX = right - 280;
     // 왼쪽에서 오른쪽으로 1부터 차례대로. 오른쪽 끝부터 그리므로 뒷번호 먼저 놓는다.
     if (game.mine) right = this.itemButtons(right, game.mine);
@@ -294,14 +308,27 @@ export class Shell {
   projectPopup() {
     const { ui, game } = this, x = 44, y = TITLE + 2, w = 280, map = game.templates[game.room.template];
     ui.hit(0, 0, 9999, 9999, { solid: true, onClick: () => { this.popup = null; } });
-    ui.shadow(x, y, w, 100);
+    ui.shadow(x, y, w, game.hosting ? 132 : 100);
     ui.text(game.room.title, x + 16, y + 20, C.text, FONT.bold, w - 32);
     ui.text(`~/projects/${map?.title || ''}`, x + 16, y + 39, C.faint, FONT.small, w - 32);
     ui.rect(x + 10, y + 56, w - 20, 1, C.edge);
     if (ui.over(x + 6, y + 62, w - 12, 30)) ui.rect(x + 6, y + 62, w - 12, 30, C.select, 5);
-    ui.text('Close Project', x + 16, y + 77);
-    ui.text('방 나가기', x + w - 20 - ui.measure('방 나가기', FONT.small), y + 77, C.faint, FONT.small);
-    ui.hit(x + 6, y + 62, w - 12, 30, { cursor: 'pointer', onClick: () => game.leave() });
+    this.popupRow(x, y + 62, w, 'Close Project', '나만 나가기', C.text, () => game.leave());
+    if (game.hosting) this.popupRow(x, y + 94, w, this.sure ? '정말 종료할까요?' : 'Stop All', this.sure ? '한 번 더 누르면 모두 나감' : '게임 종료, 모두 나가기', this.sure ? C.red : C.text, () => this.stopAll());
+  }
+
+  popupRow(x, y, w, label, note, color, onClick) {
+    const { ui } = this;
+    if (ui.over(x + 6, y, w - 12, 30)) ui.rect(x + 6, y, w - 12, 30, C.select, 5);
+    ui.text(label, x + 16, y + 15, color);
+    ui.text(note, x + w - 20 - ui.measure(note, FONT.small), y + 15, C.faint, FONT.small);
+    ui.hit(x + 6, y, w - 12, 30, { cursor: 'pointer', onClick });
+  }
+
+  /** 다른 사람까지 모두 나가게 되므로 한 번 더 눌러야 끝난다. */
+  stopAll() {
+    if (this.sure) this.game.shutdown();
+    this.sure = !this.sure;
   }
 
   configPopup(w) {
@@ -320,7 +347,7 @@ export class Shell {
       ui.hit(x + 6, top, width - 12, 42, { cursor: 'pointer', onClick: () => { game.send(`weapon ${i}`); this.popup = null; } });
     });
     ui.rect(x + 10, y + 32 + WEAPONS.length * 44, width - 20, 1, C.edge);
-    const top = y + 36 + WEAPONS.length * 44, note = '이름, 직업, 아이템';
+    const top = y + 36 + WEAPONS.length * 44, note = game.room?.teams ? '이름, 팀, 직업' : '이름, 직업, 아이템';
     if (ui.over(x + 6, top, width - 12, 30)) ui.rect(x + 6, top, width - 12, 30, C.select, 5);
     ui.text('Edit Configurations…', x + 16, top + 15);
     ui.text(note, x + width - 22 - ui.measure(note, FONT.small), top + 15, C.faint, FONT.small);
@@ -456,7 +483,7 @@ export class Shell {
     const body = { x: area.x, y: area.y + TABS + 1, w: area.w, h: area.h - TABS - 1 };
     this.body = body;
     if (this.inArena) {
-      if (this.game.rollout) {
+      if (this.game.rollout || this.game.lobby) {
         this.banner(body, performance.now());
         body.y += BANNER;
         body.h -= BANNER;
@@ -471,13 +498,18 @@ export class Shell {
 
   /** 팀전 안내. 편집기 위에 붙는 알림 띠처럼 보인다. 지금 할 일, 남은 시간, 살아 있는 사람 수를 보인다. */
   banner(body, now) {
-    const { ui, game } = this, { rollout } = game, me = game.mine, live = rollout.state === 'LIVE', lost = game.result?.reason === 'shipped', mid = body.y + BANNER / 2, right = body.x + body.w - 16;
+    const { ui, game } = this, { rollout, lobby } = game, me = game.mine, live = !lobby && rollout.state === 'LIVE', lost = game.result?.reason === 'shipped', mid = body.y + BANNER / 2, right = body.x + body.w - 16;
     ui.rect(body.x, body.y, body.w, BANNER, lost ? '#472b2f' : live ? '#3d3223' : '#25324d');
     if (!me) return;
     let x = body.x + 16;
+    if (lobby) {
+      ui.icon('rerun', x, mid - 8, C.soft);
+      ui.text(game.gathering, x + 24, mid, C.text, FONT.ui, body.w - 60);
+      return;
+    }
     if (!rollout.running) {
       ui.icon('branch', x, mid - 8, C.soft);
-      ui.text('상대 팀을 기다리는 중. 두 팀에 한 명씩 있으면 시작. 위쪽 벌레 아이콘으로 연습 상대 부르기', x + 24, mid, C.text, FONT.ui, body.w - 60);
+      ui.text(game.alone ? '상대 팀을 기다리는 중. 혼자일 때는 위쪽 벌레 아이콘으로 연습 상대를 부를 수 있음' : '두 팀에 한 명씩 있으면 시작. 팀은 위쪽 실행 구성의 화살표에서 바꿀 수 있음', x + 24, mid, C.text, FONT.ui, body.w - 60);
       return;
     }
     const alive = (team) => game.players.filter((p) => p.team === team && p.alive).length;
@@ -564,19 +596,19 @@ export class Shell {
     const groups = teams ? [...report.sides].sort((a, b) => (b.team === report.team) - (a.team === report.team)).map((side) => ({ side, list: report.board.filter((p) => p.team === side.team).sort(order) })) : [{ list: [...report.board].sort(order) }];
     // 개인전에서는 이긴 사람을 맨 위에 둔다.
     if (!teams) groups[0].list.sort((a, b) => (b.id === report.id) - (a.id === report.id));
-    const space = Math.max(2, Math.floor((area.h - 242 - (teams ? line * 2 : 0)) / line / groups.length));
+    const space = Math.max(2, Math.floor((area.h - 242 - (teams ? line * 2 + 34 : 0)) / line / groups.length));
     for (const group of groups) {
       const mine = group.list.find((p) => p.id === game.me), shown = group.list.slice(0, space);
       if (mine && !shown.includes(mine)) shown[shown.length - 1] = mine;
       group.shown = shown;
     }
-    const rows = groups.reduce((sum, group) => sum + group.shown.length + (group.side ? 1 : 0), 0), extra = decided ? 26 : 0, h = 198 + extra + rows * line;
+    const rows = groups.reduce((sum, group) => sum + group.shown.length + (group.side ? 1 : 0), 0), extra = decided ? 26 : 0, tail = decided ? 58 : teams ? 126 : 92, h = 106 + tail + extra + rows * line;
     const x = Math.round(area.x + (area.w - w) / 2), y = Math.round(area.y + Math.max(8, (area.h - h) / 2)), right = x + w - 24;
     ui.hit(x, y, w, h, { solid: true });
     ui.shadow(x, y, w, h, 10);
     const title = decided ? 'Release Published' : 'Build Results', name = teams ? `${TEAMS[report.team]} 팀` : report.name;
     ui.text(title, x + (w - ui.measure(title, FONT.bold)) / 2, y + 20, C.text, FONT.bold);
-    ui.iconButton('close', x + w - 34, y + 7, 26, { onClick: () => { this.report = null; } });
+    ui.iconButton('close', x + w - 34, y + 7, 26, { onClick: () => (decided ? this.comeBack() : (this.report = null)) });
     ui.rect(x + 1, y + 39, w - 2, 1, C.line);
     const won = (teams ? report.sides : report.board).find((each) => (teams ? each.team === report.team : each.id === report.id))?.wins || 0;
     if (decided) {
@@ -611,8 +643,17 @@ export class Shell {
       }
     }
     // 다음 라운드에 쓸 직업. 고르지 않으면 쓰던 직업이 이어진다.
-    const low = y + h - 86;
+    const low = y + h - tail + 6;
     ui.rect(x + 14, low - 6, w - 28, 1, C.edge);
+    if (decided) {
+      ui.text(`${Math.max(0, Math.ceil((game.round.nextAt - now) / 1000))}초 뒤 방으로`, x + 24, y + h - 27, C.faint, FONT.small);
+      const back = ui.measure('방으로 돌아가기') + 28, out = ui.measure('방 선택 화면으로') + 28;
+      ui.button('방으로 돌아가기', right - back, y + h - 41, { primary: true, w: back, tip: '캐릭터와 팀을 다시 고르고 새 게임', onClick: () => this.comeBack() });
+      ui.button('방 선택 화면으로', right - back - 8 - out, y + h - 41, { w: out, onClick: () => game.leave() });
+      const label = this.sure ? '한 번 더 눌러 종료' : '게임 종료', stop = ui.measure(label) + 28;
+      if (game.hosting) ui.button(label, right - back - 16 - out - stop, y + h - 41, { w: stop, tip: '모두 방 선택 화면으로 나감', onClick: () => this.stopAll() });
+      return;
+    }
     ui.text('다음 라운드', x + 24, low + 20, C.soft, FONT.small);
     CHASSIS.forEach((role, i) => {
       const wide = Math.min(126, (w - 154) / 3 - 8), left = x + 130 + i * (wide + 8), on = this.dialogs.chassis === i;
@@ -623,8 +664,27 @@ export class Shell {
       ui.text(role.role, left + 35 + used, low + 20, C.faint, FONT.small, wide - used - 38);
       ui.hit(left, low + 6, wide, 28, { cursor: 'pointer', tip: `${i + 1} 키: ${role.note}`, onClick: () => this.dialogs.swap(i) });
     });
-    ui.text(`${Math.max(0, Math.ceil((game.round.nextAt - now) / 1000))}초 뒤 ${decided ? '승수를 비우고 새 판 시작' : `다음 라운드${teams ? ', 공격과 수비 교대' : ''}. ${game.round.wins}승을 먼저 하면 최종 승리`}`, x + 24, y + h - 27, C.faint, FONT.small);
+    if (teams) {
+      ui.text('다음 라운드 팀', x + 24, low + 54, C.soft, FONT.small);
+      [1, 2].forEach((team, i) => {
+        // 다음 라운드에는 공격과 수비가 바뀐다.
+        const wide = Math.min(193, (w - 154) / 2 - 8), left = x + 130 + i * (wide + 8), on = game.mine?.team === team, full = this.dialogs.full(team);
+        ui.rect(left, low + 40, wide, 28, on ? '#2e3a52' : !full && ui.over(left, low + 40, wide, 28) ? '#323438' : C.editor, 5);
+        ui.frame(left, low + 40, wide, 28, on ? C.accent : C.edge, 5);
+        const used = ui.text(TEAMS[team], left + 12, low + 54, full ? C.faint : on ? C.text : C.soft);
+        ui.text(full && !on ? '사람이 많음' : team === report.attackers ? '수비' : '공격', left + 20 + used, low + 54, C.faint, FONT.small);
+        ui.hit(left, low + 40, wide, 28, { cursor: full ? 'default' : 'pointer', onClick: () => { if (!on && !full) game.send(`team ${team}`); } });
+      });
+    }
+    ui.text(`${Math.max(0, Math.ceil((game.round.nextAt - now) / 1000))}초 뒤 다음 라운드${teams ? ', 공격과 수비 교대' : ''}. ${game.round.wins}승을 먼저 하면 최종 승리`, x + 24, y + h - 27, C.faint, FONT.small);
     ui.button('Close', right - 76, y + h - 41, { w: 76, onClick: () => { this.report = null; } });
+  }
+
+  /** 최종 결과를 닫고 먼저 방으로 돌아온다. */
+  comeBack() {
+    this.report = null;
+    this.game.send('back');
+    this.dialogs.choose();
   }
 
   /** 이긴 라운드 수. 채운 점이 이긴 것이다. 그린 너비를 돌려준다. */
@@ -709,7 +769,9 @@ export class Shell {
       ui.text(row.rank, left, mid, C.faint, FONT.small);
       left += row.rank > 9 ? 20 : 14;
       for (const [, value, color, at] of sides.length ? columns : [...columns, ['', p.gold, '#d6ae58', 58]]) ui.text(value, x + w - at - ui.measure(value, FONT.bold), mid, dim ? C.faint : color, FONT.bold);
-      const marks = sides.length ? 0 : p.wins, used = ui.text(p.name, left, mid, dim ? C.faint : p.id === game.me ? C.text : '#bcbec4', FONT.ui, x + w - 80 - left - marks * 9);
+      const marks = sides.length ? 0 : p.wins, tag = p.id === game.host ? ui.measure('방장', FONT.small) + 6 : 0;
+      let used = ui.text(p.name, left, mid, dim ? C.faint : p.id === game.me ? C.text : '#bcbec4', FONT.ui, x + w - 80 - left - marks * 9 - tag);
+      if (tag) used += 6 + ui.text('방장', left + used + 6, mid, C.faint, FONT.small);
       if (marks) this.dots(left + used + 6, mid, marks, marks);
       ui.hit(x + 6, top, w - 12, ROW, { tip: `${row.rank}등 ${p.name}: ${sides.length ? '' : `황금똥 ${p.gold}, `}킬 ${p.kills}, 쓰러짐 ${p.deaths}, 이긴 라운드 ${p.wins}` });
     }));
@@ -863,7 +925,7 @@ export class Shell {
     if (rollout?.running) {
       const left = Math.max(0, rollout.endsAt - performance.now()), live = rollout.state === 'LIVE';
       [label, part] = [`${live ? `Installing at ${rollout.site}` : `Build #${game.round.round}`}: ${clock(left)}`, 1 - left / (live ? rollout.fuse : rollout.length)];
-    } else if (rollout) [label, part] = ['Waiting for reviewers…', 0];
+    } else if (rollout || game.lobby) [label, part] = ['Waiting for reviewers…', 0];
     const lost = game.result?.reason === 'shipped';
     if (game.result) [label, part] = [`Build #${game.round.round} ${lost ? 'failed' : 'finished'}`, 1];
     else if (!me.alive && back > 0 && !me.out) [label, part] = ['Restarting…', 1 - back / 3000];

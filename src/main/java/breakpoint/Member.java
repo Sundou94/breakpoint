@@ -30,6 +30,8 @@ final class Member {
     boolean firm;
     /** 아직 직업을 고르는 중인가. 고르고 나야 자리에 선다. */
     boolean fresh = true;
+    /** 최종 결과를 다 보고 먼저 방으로 돌아왔는가. */
+    boolean returned;
     /** 팀전에서 이번 라운드에 이미 쓰러졌거나 늦게 온 사람. 다음 라운드에 선다. */
     boolean out;
     /** 올리거나 되돌리는 키를 누르고 있는가. */
@@ -90,6 +92,11 @@ final class Member {
         this.token = token;
     }
 
+    /** 다 고르고 시작을 눌렀는가. */
+    boolean isReady() {
+        return worker != null || !fresh || !away;
+    }
+
     boolean isAbsent() {
         return worker == null && (connection == null || away);
     }
@@ -120,7 +127,7 @@ final class Member {
     }
 
     Json describe(long now) {
-        return new Json().put("id", id).put("name", name).put("team", team).put("out", out).put("bot", worker != null)
+        return new Json().put("id", id).put("name", name).put("team", team).put("out", out).put("bot", worker != null).put("ready", isReady())
                 .put("x", x).put("y", y).put("angle", (int) Math.round(angle))
                 .put("chassis", profile.ordinal()).put("hp", hp).put("maxHp", profile.hp)
                 .put("playing", playing).put("alive", alive).put("away", isAbsent())
