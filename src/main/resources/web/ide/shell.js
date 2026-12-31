@@ -592,7 +592,7 @@ export class Shell {
    */
   results(area, now) {
     const { ui, game, report } = this, { decided } = report, teams = report.sides.length > 0, w = Math.min(560, area.w - 24), line = 26;
-    const order = (a, b) => (decided ? b.wins - a.wins || b.allKills - a.allKills || a.allDeaths - b.allDeaths : 0) || Math.max(b.kills, b.gold) - Math.max(a.kills, a.gold) || b.kills + b.gold - a.kills - a.gold || a.deaths - b.deaths || a.id - b.id;
+    const order = (a, b) => (decided ? b.wins - a.wins || b.allKills - a.allKills || a.allDeaths - b.allDeaths : 0) || game.progress(b) - game.progress(a) || b.kills + b.gold - a.kills - a.gold || a.deaths - b.deaths || a.id - b.id;
     const groups = teams ? [...report.sides].sort((a, b) => (b.team === report.team) - (a.team === report.team)).map((side) => ({ side, list: report.board.filter((p) => p.team === side.team).sort(order) })) : [{ list: [...report.board].sort(order) }];
     // 개인전에서는 이긴 사람을 맨 위에 둔다.
     if (!teams) groups[0].list.sort((a, b) => (b.id === report.id) - (a.id === report.id));
@@ -719,6 +719,13 @@ export class Shell {
     const { ui, game } = this;
     ui.rect(x, y, 1, h, C.line);
     ui.text('Gradle', x + 14, y + 20, C.text, FONT.bold);
+    // 개인전에서 이기는 조건. 팀전에는 황금똥이 없다.
+    if (!this.hidden && !game.room.teams) {
+      const rule = `황금똥 ${game.round.gold}개면 우승`, left = x + w - 14 - ui.measure(rule, FONT.bold);
+      ui.icon('warn', left - 21, y + 12, '#d6ae58');
+      ui.text(rule, left, y + 20, '#d6ae58', FONT.bold);
+      ui.hit(left - 21, y + 8, x + w - 14 - left + 21, 24, { tip: `먼저 ${game.round.kills}킬을 해도 라운드를 이김` });
+    }
     ['rerun', 'plus', 'terminal', 'library'].forEach((icon, i) => ui.icon(icon, x + 14 + i * 28, y + 44, C.soft));
     ui.rect(x + 1, y + 68, w - 1, 1, C.edge);
     const ranking = game.ranking.map((p, i) => ({ name: p.name, p, rank: i + 1 })), tight = h < 270, sides = game.sides, room = Math.max(1, Math.floor((h - 75) / ROW) - (tight ? 1 : 4));
@@ -918,9 +925,8 @@ export class Shell {
     const { ui, game } = this, me = game.mine, w = 150, x = right - w, { reload, back } = game, top = game.ranking[0];
     if (!me) return;
     const { rest } = gear(me.chassis, me.weapon);
-    const near = (side) => Math.max(side.gold, side.kills), lead = game.sides.length ? [...game.sides].sort((a, b) => near(b) - near(a))[0] : top;
-    const best = near(lead), what = lead.gold >= lead.kills ? '황금똥' : '킬';
-    let label = `Build #${game.round.round}: ${lead.team ? TEAMS[lead.team] : top.name} ${what} ${best}/${game.round.goal}`, part = best / game.round.goal;
+    const lead = game.sides.length ? [...game.sides].sort((a, b) => game.progress(b) - game.progress(a))[0] : top, golden = lead.gold / game.round.gold >= lead.kills / game.round.kills;
+    let label = `Build #${game.round.round}: ${lead.team ? TEAMS[lead.team] : top.name} ${golden ? `황금똥 ${lead.gold}/${game.round.gold}` : `킬 ${lead.kills}/${game.round.kills}`}`, part = game.progress(lead);
     const { rollout } = game;
     if (rollout?.running) {
       const left = Math.max(0, rollout.endsAt - performance.now()), live = rollout.state === 'LIVE';

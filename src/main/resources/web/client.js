@@ -69,7 +69,7 @@ export class Game {
     this.world = null;
     this.shells = new Map();
     this.coins = new Map();
-    this.round = { round: 1, goal: 20, wins: 3, start: 0, nextAt: 0 };
+    this.round = { round: 1, gold: 30, kills: 20, wins: 3, start: 0, nextAt: 0 };
     /** 방금 끝난 라운드의 결과. */
     this.result = null;
     this.logs = [];
@@ -99,10 +99,14 @@ export class Game {
     return this.alive && this.mine.heldUntil <= performance.now();
   }
 
+  /** 라운드를 이기는 데 얼마나 가까운가. 금과 킬은 채워야 하는 수가 달라서 비율로 견준다. */
+  progress(who) {
+    return Math.max(who.gold / this.round.gold, who.kills / this.round.kills);
+  }
+
   /** 이기는 데 가까운 순서. 금이든 킬이든 많은 쪽을 본다. */
   get ranking() {
-    const near = (p) => Math.max(p.kills, p.gold);
-    return [...this.players].sort((a, b) => near(b) - near(a) || b.kills + b.gold - a.kills - a.gold || a.deaths - b.deaths || a.id - b.id);
+    return [...this.players].sort((a, b) => this.progress(b) - this.progress(a) || b.kills + b.gold - a.kills - a.gold || a.deaths - b.deaths || a.id - b.id);
   }
 
   find(id) {
@@ -189,7 +193,7 @@ export class Game {
   /** 방에 관한 것을 모두 비우고 고르는 화면으로 간다. */
   clear() {
     sessionStorage.removeItem('breakpoint.room');
-    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, sides: [], rollout: null, host: 0, lobby: null, round: { round: 1, goal: 20, wins: 3, start: 0, nextAt: 0 } });
+    Object.assign(this, { room: null, busy: false, world: null, players: [], me: 0, logs: [], chats: [], result: null, sides: [], rollout: null, host: 0, lobby: null, round: { round: 1, gold: 30, kills: 20, wins: 3, start: 0, nextAt: 0 } });
     this.shells.clear();
     this.coins.clear();
     this.emit('leave');
@@ -295,7 +299,7 @@ export class Game {
       }
       case 'round':
         if (message.round !== this.round.round || !this.round.start) this.log('info', `build #${message.round} started`);
-        this.round = { round: message.round, goal: message.goal, wins: message.wins, start: now - message.age, nextAt: message.next ? now + message.next : 0 };
+        this.round = { round: message.round, gold: message.gold, kills: message.kills, wins: message.wins, start: now - message.age, nextAt: message.next ? now + message.next : 0 };
         this.shells.clear();
         if (!message.next) this.result = null;
         this.emit('round', message);

@@ -586,7 +586,7 @@ export class Field {
       }
       if (s.stuck) continue;
       const speed = Math.hypot(s.vx, s.vy), tail = Math.min(s.age * speed, s.kind === 1 ? 26 + (speed > 12 ? 30 : 0) : s.kind === 3 ? 4 : 8);
-      ctx.lineWidth = (s.kind === 1 ? 1.4 : 1.2) + s.gold / 14;
+      ctx.lineWidth = (s.kind === 1 ? 1.4 : 1.2) + Math.min(20, s.gold) / 14;
       ctx.globalAlpha = 0.85;
       ctx.beginPath();
       ctx.moveTo(toX(s.x), toY(s.y));

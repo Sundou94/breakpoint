@@ -18,8 +18,8 @@ final class SessionService {
     static final int DETACH_MILLIS = 1_000;
     static final int KEEP_MILLIS = 600_000;
     static final int CREDIT_MILLIS = 8_000;
-    /** 금을 이만큼 들거나 이만큼 쓰러뜨리면 라운드가 끝난다. */
-    static final int GOAL = Integer.getInteger("goal", 20);
+    /** 개인전에서 금을 이만큼 들거나, 이만큼 쓰러뜨리면 라운드가 끝난다. */
+    static final int GOLD = Integer.getInteger("gold", 30), KILLS = Integer.getInteger("kills", 20);
     static final int REST_MILLIS = 10_000;
     /** 라운드를 이만큼 먼저 이기면 최종 승리다. 그다음에는 승수를 비우고 새 판을 연다. */
     static final int WINS = Integer.getInteger("wins", 3);
@@ -509,7 +509,7 @@ final class SessionService {
         }
         Member winner = null;
         for (Member p : members) {
-            if (p.gold < GOAL && p.kills < GOAL) continue;
+            if (p.gold < GOLD && p.kills < KILLS) continue;
             if (winner == null || p.gold + p.kills > winner.gold + winner.kills) winner = p;
         }
         if (winner != null) conclude(0, winner, now);
@@ -586,7 +586,7 @@ final class SessionService {
     }
 
     private Json roundNews(long now) {
-        return Json.of("round").put("round", round).put("goal", GOAL).put("wins", WINS).put("age", (int) (now - startedAt)).put("next", (int) Math.max(0, nextRoundAt - now));
+        return Json.of("round").put("round", round).put("gold", GOLD).put("kills", KILLS).put("wins", WINS).put("age", (int) (now - startedAt)).put("next", (int) Math.max(0, nextRoundAt - now));
     }
 
     /** 사람이 많을수록 더 많이 놓인다. */
@@ -662,7 +662,7 @@ final class SessionService {
     private static boolean take(Member p, Coin.Kind kind) {
         switch (kind) {
             case GOLD:
-                if (p.gold >= GOAL) return false;
+                if (p.gold >= GOLD) return false;
                 p.gold++;
                 return true;
             case ROUNDS:
